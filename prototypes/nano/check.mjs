@@ -161,7 +161,7 @@ test("Form review batches across the real local adapter without contacting Fireb
   const address = { id: "address", value: "Sample Street, Spain", sources: ["Enter your address in the destination country."] };
   const fields = [destination, ...Array.from({ length: 10 }, (_, index) => ({
     id: "response-" + index, value: "Sample answer", sources: ["Answer this question about your visit."],
-  })), address];
+  })), address, { id: "32R", value: "asdf", sources: ["Name"] }];
   const controller = new AbortController();
   const progress = [];
   const fetch = t.mock.method(globalThis, "fetch", async () => assert.fail("Form review sent answers to a server."));
@@ -177,6 +177,7 @@ test("Form review batches across the real local adapter without contacting Fireb
           const prompt = messages[0].content[0].value;
           const { targets, otherCountryAnswers } = JSON.parse(prompt.split("\n").at(-1));
           assert.deepEqual(otherCountryAnswers, [{ label: "Country of destination", value: "France" }]);
+          assert.ok(!targets.some(target => target.id === "32R"));
           const warnings = targets.some(target => target.id === address.id) ? [{
             id: address.id, evidence: "address in the destination country", message: "Comprueba el país de la dirección.",
           }] : [];

@@ -1,4 +1,5 @@
 import { loadCloudConfig } from "./declaration-panel.mjs";
+import { reviewRequirements } from "../nano/form-review.mjs";
 
 const dateFormat = /\b(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})([./-])(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\1(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\b/giu;
 const datePart = /^(.*?[.!?])\s*Enter\s+(\d)\s+digits?\s+(?:(?:for|of)\s+)?(?:the\s+)?(month|day|year)\b/iu;
@@ -213,10 +214,11 @@ export function createFormValidation(ui, select, copy, readSources,
       current.targets.push({ id: field.id, value: saved.trim().slice(0, 600), sources: evidence });
     }
     current.preparing = false;
-    message(nanoStatus, current.targets.length ? "Checking AI review availability…"
-      : "Apply a text answer in a field with a readable label to review it with AI.");
+    const hasRequirements = current.targets.some(target => reviewRequirements(target.sources).length);
+    message(nanoStatus, hasRequirements ? "Checking AI review availability…"
+      : "AI review needs an applied text answer with an explicit instruction in the PDF.");
     renderControls();
-    if (current.targets.length) await detectProvider(current);
+    if (hasRequirements) await detectProvider(current);
   }
 
   /**

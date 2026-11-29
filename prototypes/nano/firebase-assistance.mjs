@@ -7,7 +7,7 @@ import {
 import { addressSchema, buildAddressPrompt, parseAddressSuggestion } from "./address-assistance.mjs";
 import { buildPageNamingPrompt, buildPageOrderPrompt, pageNameSchema, pageOrderSchema, parsePageNames, parsePageOrder } from "./page-naming.mjs";
 import { nanoActivityEvent, nanoConversationEvent } from "./nano-feedback.mjs";
-import { buildFormReviewPrompt, formReviewBatches, formReviewSchema, parseFormReview } from "./form-review.mjs";
+import { buildFormReviewPrompt, formReviewBatches, formReviewSchema, parseFormReview, reviewRequirements } from "./form-review.mjs";
 import {
   buildDeclarationPrompt, buildSpanishReviewPrompt, declarationSchema, parseDeclarationTranslation, spanishReviewSchema,
 } from "./declaration-assistance.mjs";
@@ -431,7 +431,12 @@ export function reviewFormWithFirebase(fields, config, { language, signal, onPro
  * @returns {Promise<{id:string,message:string}[]>} Grounded advisory findings.
  */
 async function reviewFormBatches(fields, { language, signal }, read) {
-  const batches = formReviewBatches(fields);
+  // Only send targets with an explicit instruction or constraint from the document.
+  const targets = fields.flatMap(field => {
+    const sources = reviewRequirements(field.sources);
+    return sources.length ? [{ ...field, sources }] : [];
+  });
+  const batches = formReviewBatches(targets);
   // Include explicitly labelled country responses when their addresses are in another batch.
   const countries = fields.flatMap(({ sources, value }) => {
     const label = sources.find(source => /^(?:\d+[.)]\s*)?(?:country|destination country|pa[ií]s)\b/iu.test(source));

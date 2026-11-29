@@ -85,9 +85,11 @@ function checkFormRules() {
 function checkFormReviewEvidence() {
   const target = { id: "address", value: "Sample Street, Spain", sources: ["Enter your address in the destination country."] };
   const warning = { id: target.id, evidence: "address in the destination country", message: "Comprueba el país de la dirección." };
+  const name = { id: "32R", value: "asdf", sources: ["Name", "Name of Dependent"] };
   const results = parseFormReview(JSON.stringify({ warnings: [
     { ...warning, id: "invented" }, { ...warning, evidence: "address in your home country" }, warning, warning,
-  ] }), [target]);
+    { ...warning, id: name.id, evidence: "Name" }, { ...warning, id: name.id, evidence: "Name of Dependent" },
+  ] }), [target, name]);
   assert.deepEqual(results, [{ id: target.id, message: warning.message }]);
   const large = Array.from({ length: 25 }, (_, index) => ({ ...target, id: String(index) }));
   assert.deepEqual(formReviewBatches(large).flat(), large);
@@ -359,6 +361,9 @@ async function checkFormValidationControls() {
     assert.equal(ui["review-nano"].disabled, true);
     assert.equal(ui["review-download"].disabled, false);
     assert.equal(ui["validation-warnings"].children.length, 1);
+    await review.open([validationEntry({ id: "32R", alternativeText: "Name" }, "asdf")]);
+    assert.equal(ui["review-nano"].disabled, true);
+    assert.match(ui["validation-nano-status"].textContent, /instrucción explícita/u);
     review.close();
   } finally {
     if (previousConfirm) globalThis.confirm = previousConfirm;
