@@ -81,8 +81,9 @@ export function collectPdfRuleFields(entries, sources) {
   // Represent a split date with one model identifier, while retaining its three local answers.
   for (const parts of splitDateGroups(entries)) {
     const first = parts.find(part => part.name === "month").entry;
+    const title = first.title.replace(/\s*·\s*(?:month|mes|box \d+|casilla \d+)$/iu, "");
     local.set(first.field.id, {
-      ...first, filled: parts.some(part => part.entry.filled), dateParts: parts, widgets: parts.map(part => part.entry.field),
+      ...first, title, filled: parts.some(part => part.entry.filled), dateParts: parts, widgets: parts.map(part => part.entry.field),
     });
     for (const { entry } of parts) if (entry !== first) continuations.add(entry.field.id);
   }
@@ -477,7 +478,9 @@ export function createFormValidation(ui, select, copy, readSources,
       const formatLabel = copy.language === "es" && typeof format === "string" ? format.replaceAll("Y", "A") : format;
       const summary = warning ? t(warning, formatLabel)
         : t(checked ? "Rule checked." : "Check this instruction manually.");
-      items.push(warningItem(entry, t("{0} Source on page {1}: “{2}”", summary, rule.page, rule.quote), rule.page, Boolean(warning)));
+      const invalidPart = warning && entry?.dateParts && splitDateFindings(entry.dateParts)[0]?.entry;
+      const destination = invalidPart ? { ...invalidPart, title: entry.title } : entry;
+      items.push(warningItem(destination, t("{0} Source on page {1}: “{2}”", summary, rule.page, rule.quote), rule.page, Boolean(warning)));
     }
     if (review && !review.preparing) {
       rulesList.replaceChildren(...items);
@@ -523,8 +526,14 @@ export function createFormValidation(ui, select, copy, readSources,
         },
       });
       if (review !== current) return;
-      // Overlapping excerpts may produce the same citation more than once.
-      const unique = new Map(rules.map(rule => [JSON.stringify([rule.page, rule.fieldId, rule.kind, rule.quote]), rule]));
+      // Keep one result when overlapping excerpts cite the same text with or without its item number.
+      const unique = new Map();
+      for (const rule of rules) {
+        const citation = rule.quote.replace(/^\d{1,3}[.)]\s+/u, "").replace(/\s+/gu, " ").trim().toLowerCase();
+        const identity = JSON.stringify([rule.page, rule.fieldId, rule.kind, citation]);
+        const previous = unique.get(identity);
+        if (!previous || previous.quote.length < rule.quote.length) unique.set(identity, rule);
+      }
       ruleCache.set(key, { rules: [...unique.values()], provider, sources });
       onRulesChanged(refreshRuleResults());
     } catch {

@@ -204,7 +204,9 @@ async function checkVaValidationCoverage() {
     assert.ok(!issues.has("161R"), "An empty international number must remain optional.");
 
     // A date format cited by the model binds to the grouped birth date rather than one box.
+    entries.find(entry => entry.field.id === "154R").title = "Veteran's date of birth · Month";
     const { fields, local } = collectPdfRuleFields(entries, new Map());
+    assert.equal(local.get("154R").title, "Veteran's date of birth");
     const quote = "VETERAN'S DATE OF BIRTH (MM/DD/YYYY)";
     const [source] = pdfRuleRequests([{ page: 1, text: quote }], fields);
     assert.deepEqual(source.fields.map(field => field.id), ["154R"]);
@@ -390,7 +392,7 @@ async function checkFormValidationControls() {
   let cloudCalls = 0;
   let extractionCalls = 0;
   let flagged = new Set();
-  const rulePages = [{ page: 2, text: "E-Mail Address (Optional)" }];
+  const rulePages = [{ page: 2, text: "7. E-Mail Address (Optional)" }];
   const cloudConfig = {};
   const previousDocument = globalThis.document;
   const previousConfirm = globalThis.confirm;
@@ -417,7 +419,8 @@ async function checkFormValidationControls() {
         assert.deepEqual(pages, rulePages);
         assert.deepEqual(fields, [{ id: "email", labels: ["E-Mail Address (Optional)"] }]);
         onProgress(1, 1);
-        return [{ fieldId: "email", kind: "email", page: 2, quote: rulePages[0].text }];
+        return [rulePages[0].text.replace(/^7\. /u, ""), rulePages[0].text]
+          .map(quote => ({ fieldId: "email", kind: "email", page: 2, quote }));
       },
       async reviewFormWithFirebase(fields, config, { language }) {
         ++cloudCalls;
@@ -516,10 +519,11 @@ async function checkFormValidationControls() {
     extraction.dispatchEvent(new Event("click"));
     await setImmediate();
     assert.equal(extractionCalls, 1);
+    assert.equal(ui["pdf-rule-items"].children.length, 1);
     assert.deepEqual(flagged, new Set([labeled[1].field]));
     assert.match(ui["pdf-rule-items"].children[0].children[0].className, /field-error/u);
     assert.match(ui["pdf-rule-items"].children[0].children[0].children[1].textContent,
-      /Introduce un correo electrónico válido.*página 2/u);
+      /Introduce un correo electrónico válido.*página 2: «7\. E-Mail Address/u);
 
     // Reopening reuses the citation without another inference and applies it to the new saved value.
     review.close();
