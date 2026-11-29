@@ -27,7 +27,7 @@ export function createNanoIcon() {
  * Show one short notification per Nano call and update it when inference finishes.
  * @param {HTMLElement} container - The live region that displays notifications.
  * @param {function(string):string} translate - The active interface's translation function.
- * @returns {function(string,string=,string=):void} Show a temporary notice with an optional stage and icon.
+ * @returns {function(string,string=,string=,HTMLDialogElement=):void} Show a temporary notice.
  */
 export function mountNanoToasts(container, translate = text => text) {
   const visible = new Map();
@@ -78,7 +78,20 @@ export function mountNanoToasts(container, translate = text => text) {
   }
 
   globalThis.addEventListener?.(nanoActivityEvent, show);
-  return (message, phase = "completed", action = "download") => display(Symbol(), message, phase, action);
+  return showNotice;
+
+  /**
+   * Wait for an open dialog to close before starting the toast's display time.
+   * @param {string} message - The message key to translate.
+   * @param {string} phase - The operation's stage.
+   * @param {string} action - The operation that determines the icon.
+   * @param {HTMLDialogElement} [dialog] - The dialog that would cover the toast.
+   */
+  function showNotice(message, phase = "completed", action = "download", dialog) {
+    const reveal = () => display(Symbol(), message, phase, action);
+    if (dialog?.open) dialog.addEventListener("close", reveal, { once: true });
+    else reveal();
+  }
 }
 
 /**

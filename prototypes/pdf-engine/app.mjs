@@ -26,7 +26,7 @@ const requester = createRequesterPanel(ui, undefined, copy, markNanoFields);
 const declaration = createDeclarationPanel(ui, undefined, undefined, copy, markNanoFields);
 const uploadedField = createUploadedFieldPanel(ui, copy, refreshGeneratedGuidance, undefined, markNanoFields);
 const pageNaming = createPageNamePanel(ui, copy, applyPageNames, undefined, group => showNanoFields("page-names", group),
-  (key, applied) => showToast(key, applied ? "completed" : "failed", "page-order"));
+  (key, applied) => showToast(key, applied ? "completed" : "failed", "page-order", ui["nano-conversation"]));
 const pageOcr = createOcrPanel(ui, copy, applyOcrText, current => recognizePage(current, AnnotationMode.DISABLE), refreshPageNaming);
 const navigation = createFormNavigation(ui, selectLocation, copy, readValidationSources);
 const splitWorkspace = window.matchMedia("(min-width: 700px) and (min-height: 400px)");

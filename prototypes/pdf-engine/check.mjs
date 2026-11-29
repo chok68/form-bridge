@@ -10,7 +10,7 @@ import {
 import { guideRoute, textBoxes } from "./guide.mjs";
 import { formatRequester, sample } from "../nano/field-assistance.mjs";
 import { sampleTextEs } from "../nano/declaration-assistance.mjs";
-import { mountNanoConversation, nanoConversationEvent } from "../nano/nano-feedback.mjs";
+import { mountNanoConversation, mountNanoToasts, nanoConversationEvent } from "../nano/nano-feedback.mjs";
 import { createDeclarationPanel } from "./declaration-panel.mjs";
 import { findPrintedEvidence, findPrintedLabels, findW9SDateLabels, isVaForm, outsidePrintedSpans, pdfFieldTitle, readableFieldLabel, spanishGuidance } from "./field-guidance.mjs";
 import { readFormContext, verifiedFormSummary } from "./form-context.mjs";
@@ -182,11 +182,14 @@ function controls(ids) {
 function checkNanoConversation() {
   const ui = controls(["nano-conversation", "nano-conversation-close", "nano-conversation-close-icon"]);
   const dialog = ui["nano-conversation"];
-  Object.assign(dialog, { open: false, showModal() { this.open = true; }, close() { this.open = false; } });
+  Object.assign(dialog, { open: false, showModal() { this.open = true; }, close() {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  } });
   /** Create a minimal node for transcript content. */
   function element() {
     return { children: [], dataset: {}, append(...children) { this.children.push(...children); },
-      replaceChildren() { this.children = []; }, setAttribute() {} };
+      replaceChildren() { this.children = []; }, setAttribute() {}, remove() {} };
   }
   const transcript = ui["nano-transcript"] = element();
   for (const id of ["inference-source", "inference-source-label", "nano-conversation-title", "inference-location"]) {
@@ -195,6 +198,8 @@ function checkNanoConversation() {
   const bus = new EventTarget();
   const originalDocument = globalThis.document;
   const originalAddEventListener = globalThis.addEventListener;
+  const originalSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (...args) => originalSetTimeout(...args).unref();
   globalThis.document = { createElement: element };
   globalThis.addEventListener = bus.addEventListener.bind(bus);
   /** @param {object} detail - A model event for one exchange. */
@@ -225,9 +230,21 @@ function checkNanoConversation() {
     assert.equal(ui["inference-source"].dataset.provider, "firebase");
     assert.match(ui["inference-location"].textContent, /App Check verificado/u);
     assert.equal(transcript.children[0].children[1].children[0].textContent, "Firebase → Form Bridge");
+
+    // Start the notification's display time only once the modal no longer covers it.
+    const toasts = element();
+    const notice = mountNanoToasts(toasts, createCopy("es").t);
+    notice("Firebase organized the fields to guide you through the form.", "completed", "page-order", dialog);
+    assert.equal(toasts.children.length, 0);
     ui["nano-conversation-close-icon"].dispatchEvent(new Event("click"));
     assert.equal(dialog.open, false);
+    assert.equal(toasts.children[0].children[1].textContent, "Firebase organizó los campos para guiarte por el formulario.");
+    dialog.dispatchEvent(new Event("close"));
+    assert.equal(toasts.children.length, 1);
+    notice("Nano organized the fields to guide you through the form.", "completed", "page-order", dialog);
+    assert.equal(toasts.children[1].children[1].textContent, "Nano organizó los campos para guiarte por el formulario.");
   } finally {
+    globalThis.setTimeout = originalSetTimeout;
     if (originalDocument) globalThis.document = originalDocument;
     else delete globalThis.document;
     if (originalAddEventListener) globalThis.addEventListener = originalAddEventListener;
@@ -414,6 +431,7 @@ async function checkPageOrderNotices() {
   await setImmediate();
   assert.deepEqual(applied, [order]);
   assert.deepEqual(notices.map(([, success]) => success), [true, false]);
+  assert.equal(notices[0][0], "Nano organized the fields to guide you through the form.");
 }
 
 /** Cloud ordering is offered without local vision and sends nothing when declined. */
@@ -449,7 +467,7 @@ async function checkCloudOrderConsent() {
     button.dispatchEvent(new Event("click"));
     await setImmediate();
     assert.deepEqual(requests, [{ fields: targets, settings: config }]);
-    assert.match(ui["page-naming-status"].textContent, /Firebase finished/u);
+    assert.equal(ui["page-naming-status"].textContent, "Firebase organized the fields to guide you through the form.");
   } finally {
     if (originalConfirm) globalThis.confirm = originalConfirm;
     else delete globalThis.confirm;

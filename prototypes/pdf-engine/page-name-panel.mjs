@@ -151,9 +151,9 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
       // The toast stays visible even if focusing the first field scrolls the inline status out of view.
       if (isCurrent()) {
         const key = useCloud
-          ? applied ? "Firebase finished. The suggested field order was applied."
+          ? applied ? "Firebase organized the fields to guide you through the form."
             : "Firebase could not determine the field order. The visual order remains available."
-          : applied ? "Nano finished. The suggested field order was applied."
+          : applied ? "Nano organized the fields to guide you through the form."
             : "Nano could not determine the field order. The visual order remains available.";
         notes.set(page, [key]);
         onOrderResult(key, applied);
