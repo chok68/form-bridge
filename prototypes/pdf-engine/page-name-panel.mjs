@@ -252,9 +252,11 @@ export function createPageSnapshot(page, annotationMode, includeSources = false)
   /**
    * Render the document directly at crop resolution and translate its widget coordinates.
    * @param {object[]} batch - The widget IDs and normalized page positions to mark.
+   * @param {string} [timingLabel] - Prefix for optional PDF rendering and encoding measurements.
    * @returns {Promise<{data:string,targets:object[]}>} The PNG and positions in the square.
    */
-  return async function snapshot(batch) {
+  return async function snapshot(batch, timingLabel) {
+    const renderStart = performance.now();
     // Leave space for captions above and beside the widgets, including table headers.
     const area = includeSources ? batch.flatMap(target =>
       [target, ...(target.sources?.pdfjs ?? []), ...(target.sources?.tesseract ?? [])]) : batch;
@@ -313,6 +315,12 @@ export function createPageSnapshot(page, annotationMode, includeSources = false)
       const visible = sources && { pdfjs: visibleFragments(sources.pdfjs), tesseract: visibleFragments(sources.tesseract) };
       return { ...widget, ...normalizedCropBox(box), ...(visible && { sources: visible }) };
     });
-    return { data: canvas.toDataURL("image/png").split(",")[1], targets };
+    const encodeStart = performance.now();
+    const data = canvas.toDataURL("image/png").split(",")[1];
+    if (timingLabel) {
+      performance.measure(`${timingLabel}: PDF rendering and markers`, { start: renderStart, end: encodeStart });
+      performance.measure(`${timingLabel}: PNG and Base64 encoding`, { start: encodeStart });
+    }
+    return { data, targets };
   };
 }

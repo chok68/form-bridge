@@ -116,6 +116,14 @@ export function mountNanoConversation(ui, translate) {
     if (phase !== "started") {
       const response = responses.get(id);
       if (!response) return;
+      if (phase === "partial") {
+        if (!response.dataset.streaming) {
+          response.textContent = "";
+          response.dataset.streaming = "true";
+        }
+        response.textContent += detail.response;
+        return;
+      }
       response.textContent = phase === "completed" ? detail.response || translate("Nano returned no text.")
         : translate("Nano could not complete this request.");
       responses.delete(id);

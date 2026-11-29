@@ -185,7 +185,7 @@ function checkNanoConversation() {
   Object.assign(dialog, { open: false, showModal() { this.open = true; }, close() { this.open = false; } });
   /** Create a minimal node for transcript content. */
   function element() {
-    return { children: [], append(...children) { this.children.push(...children); },
+    return { children: [], dataset: {}, append(...children) { this.children.push(...children); },
       replaceChildren() { this.children = []; }, setAttribute() {} };
   }
   const transcript = ui["nano-transcript"] = element();
@@ -206,6 +206,8 @@ function checkNanoConversation() {
     const [request, response] = transcript.children[0].children;
     assert.equal(request.children[1].textContent, "<b>Literal prompt</b>");
     assert.equal(request.children[2].src, "data:image/png;base64,AA==");
+    send({ id: 1, operation, phase: "partial", response: "Actual " });
+    assert.equal(response.children[1].textContent, "Actual ");
     send({ id: 1, operation, phase: "completed", response: "Actual response" });
     assert.equal(response.children[1].textContent, "Actual response");
     assert.equal(dialog.dispatchEvent(new Event("cancel", { cancelable: true })), false);

@@ -71,6 +71,17 @@ test("Firebase requests a structured local answer without making an HTTP request
       assert.deepEqual(options.responseConstraint.required, ["explanationEs"]);
       return JSON.stringify(expected);
     },
+    promptStreaming(messages, options) {
+      const session = this;
+      return new ReadableStream({
+        async start(controller) {
+          const text = await session.prompt(messages, options);
+          controller.enqueue(text.slice(0, 18));
+          controller.enqueue(text.slice(18));
+          controller.close();
+        },
+      });
+    },
     destroy() {},
   }));
   const chrome = {
@@ -132,9 +143,12 @@ test("Firebase requests a structured local answer without making an HTTP request
   assert.deepEqual(activity.filter(event => event.phase === "started").map(event => event.id),
     activity.filter(event => event.phase === "completed").map(event => event.id));
   const exchange = conversation.filter(event => event.id === activity.find(event => event.action === "translate").id);
-  assert.deepEqual(exchange.map(event => event.phase), ["started", "completed"]);
+  assert.deepEqual(exchange.map(event => event.phase), ["started", "partial", "partial", "completed"]);
   assert.ok(exchange[0].prompt[0].text.includes(JSON.stringify({ text: sampleTextEs })));
-  assert.deepEqual(JSON.parse(exchange[1].response), { translationEn: translationWithWord });
+  assert.equal(exchange[1].response + exchange[2].response, exchange[3].response);
+  assert.deepEqual(JSON.parse(exchange[3].response), { translationEn: translationWithWord });
+  assert.ok(performance.getEntriesByName("Form Bridge Nano translation: first fragment").length);
+  assert.ok(performance.getEntriesByName("Form Bridge Nano translation: validated result").length);
   fail = true;
   await assert.rejects(library.translateDeclaration(sampleTextEs, events));
   assert.deepEqual(activity.slice(-2).map(event => [event.action, event.phase]),
@@ -265,6 +279,8 @@ test("Page naming uses local image batches and validates widget IDs and nearby e
     return { data: "AA==", targets: batch };
   }, { isCurrent: () => true, onInference() {} });
   assert.deepEqual(order, ["F3", "F2", "F1"]);
+  assert.ok(performance.getEntriesByName("Form Bridge Nano order: queue").length);
+  assert.ok(performance.getEntriesByName("Form Bridge Nano order: validated result").length);
 });
 
 test("Cloud mode requires explicit project and App Check settings", () => {

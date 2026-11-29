@@ -260,9 +260,13 @@ export async function explainFieldCrop(target, snapshot, events, context) {
  */
 function requestFocusedLabel(schema, options, events, run) {
   const model = createLocalModel(schema, options);
-  const initialization = model.initializeDeviceModel(events.onProgress);
+  const start = performance.now();
+  const initialization = model.initializeDeviceModel(events.onProgress).then(() => {
+    if (events.timingLabel) performance.measure(`${events.timingLabel}: model ready`, { start });
+  });
   initialization.catch(() => {});
   return scheduleLabel(async () => {
+    if (events.timingLabel) performance.measure(`${events.timingLabel}: queue`, { start });
     await initialization;
     if (events.isCurrent?.() === false) return undefined;
     events.onInference();
@@ -306,13 +310,17 @@ export async function namePageFields(batches, snapshot, events) {
  * @returns {Promise<string[]|undefined>} The validated reading order.
  */
 export function orderPageFields(fields, snapshot, events) {
-  return requestFocusedLabel(pageOrderSchema, pageLanguageOptions, events, async model => {
-    const { data, targets } = await snapshot(fields);
+  const timingLabel = "Form Bridge Nano order";
+  const start = performance.now();
+  return requestFocusedLabel(pageOrderSchema, pageLanguageOptions, { ...events, timingLabel }, async model => {
+    const { data, targets } = await snapshot(fields, timingLabel);
     if (!events.isCurrent()) return undefined;
     const { response } = await generateWithActivity(model, [
       { text: buildPageOrderPrompt(targets) }, { inlineData: { mimeType: "image/png", data } },
-    ]);
-    return events.isCurrent() ? parsePageOrder(response.text(), targets) : undefined;
+    ], undefined, undefined, {}, timingLabel);
+    const order = events.isCurrent() ? parsePageOrder(response.text(), targets) : undefined;
+    if (order) performance.measure(`${timingLabel}: validated result`, { start });
+    return order;
   });
 }
 
@@ -334,8 +342,11 @@ export async function getAddressSuggestion(address, events) {
  * @returns {Promise<object>} An English draft with timing details.
  */
 export async function translateDeclaration(declaration, events) {
+  const start = performance.now();
   const { text, ...timings } = await requestOnDevice(buildDeclarationPrompt(declaration), declarationSchema, events, "translate");
-  return { translationEn: parseDeclarationTranslation(text), ...timings };
+  const translationEn = parseDeclarationTranslation(text);
+  performance.measure("Form Bridge Nano translation: validated result", { start });
+  return { translationEn, ...timings };
 }
 
 /**
@@ -446,9 +457,10 @@ function requestOnDevice(prompt, schema, events, action) {
  * @param {string|undefined} action - A known Nano operation, when applicable.
  * @param {function(object):void|undefined} onActivity - Marks fields in the originating UI.
  * @param {object} operation - Shared identity for requests issued in one batch operation.
+ * @param {string} [timingLabel] - Prefix for browser performance measurements.
  * @returns {Promise<object>} The SDK inference result.
  */
-async function generateWithActivity(model, prompt, action, onActivity, operation = {}) {
+async function generateWithActivity(model, prompt, action, onActivity, operation = {}, timingLabel) {
   const local = modelModes.get(model) === InferenceMode.ONLY_ON_DEVICE;
   const id = ++nextNanoRequest;
 
@@ -473,7 +485,27 @@ async function generateWithActivity(model, prompt, action, onActivity, operation
     emit("started");
   }
   try {
-    const result = await model.generateContent(prompt);
+    const inferenceStart = performance.now();
+    let result;
+    if (local && action === "translate") {
+      // Firebase aggregates the stream for validation while the modal shows literal fragments.
+      const { stream, response } = await model.generateContentStream(prompt);
+      let firstChunk = true;
+      const readChunks = async () => {
+        for await (const chunk of stream) {
+          const text = chunk.text();
+          if (!text) continue;
+          if (firstChunk) {
+            performance.measure(`${timingLabel}: first fragment`, { start: inferenceStart });
+            firstChunk = false;
+          }
+          publish("partial", { response: text });
+        }
+      };
+      const [finalResponse] = await Promise.all([response, readChunks()]);
+      result = { response: finalResponse };
+    } else result = await model.generateContent(prompt);
+    if (timingLabel) performance.measure(`${timingLabel}: SDK response`, { start: inferenceStart });
     if (local || result.response.inferenceSource === InferenceSource.ON_DEVICE) {
       // For hybrid requests, only show the prompt after Firebase confirms that Nano answered.
       if (!local) publish("started", { prompt: parts });
@@ -506,8 +538,10 @@ async function request(model, prompt, events, action) {
   if (events.waitForDevice) await model.initializeDeviceModel(events.onProgress);
   else if (events.waitForDevice === false) model.initializeDeviceModel(events.onProgress).catch(() => {});
   const inferenceStart = performance.now();
+  const timingLabel = action === "translate" && events.waitForDevice ? "Form Bridge Nano translation" : undefined;
+  if (timingLabel) performance.measure(`${timingLabel}: model ready`, { start, end: inferenceStart });
   events.onInference();
-  const { response } = await generateWithActivity(model, prompt, action, events.onNanoActivity);
+  const { response } = await generateWithActivity(model, prompt, action, events.onNanoActivity, undefined, timingLabel);
   const inferenceMs = performance.now() - inferenceStart;
 
   // Read the SDK's actual inference source instead of inferring it from the requested mode.

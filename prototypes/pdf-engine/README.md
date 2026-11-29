@@ -133,6 +133,17 @@ offer a direct fix for a spelled-out count or an added AM/PM. Resolve any
 differences before applying. Where the widget specifies a fixed font size, the
 viewer estimates whether the English draft fits in the available space.
 
+## Measure local Nano latency
+
+Record a Chrome DevTools Performance trace while translating the VA sample's
+Remarks field or using **Order fields with Nano**. Under **Timings**, look for
+`Form Bridge Nano translation` and `Form Bridge Nano order`. The measurements
+include model readiness, time to the first translation fragment, order queue
+wait, PDF rendering, PNG and Base64 encoding, the SDK response, and the validated
+result. The SDK response measurement includes the SDK's own image decoding for
+visual requests. Queue wait and model readiness can overlap. Compare the first
+run with repeated runs using the same PDF and sample text.
+
 ## Firebase fallback
 
 Configure and test Firebase using the [Nano Playground](../nano/README.md).
