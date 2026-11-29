@@ -10,7 +10,7 @@ import {
 import { guideRoute, textBoxes } from "./guide.mjs";
 import { formatRequester, sample } from "../nano/field-assistance.mjs";
 import { sampleTextEs } from "../nano/declaration-assistance.mjs";
-import { mountNanoConversation, mountNanoToasts, nanoConversationEvent } from "../nano/nano-feedback.mjs";
+import { mountNanoConversation, mountNanoToasts, nanoActivityEvent, nanoConversationEvent } from "../nano/nano-feedback.mjs";
 import { createDeclarationPanel } from "./declaration-panel.mjs";
 import { findPrintedEvidence, findPrintedLabels, findW9SDateLabels, isVaForm, outsidePrintedSpans, pdfFieldTitle, readableFieldLabel, spanishGuidance } from "./field-guidance.mjs";
 import { readFormContext, verifiedFormSummary } from "./form-context.mjs";
@@ -243,6 +243,15 @@ function checkNanoConversation() {
     assert.equal(toasts.children.length, 1);
     notice("Nano organized the fields to guide you through the form.", "completed", "page-order", dialog);
     assert.equal(toasts.children[1].children[1].textContent, "Nano organizó los campos para guiarte por el formulario.");
+
+    // Explain the arrow only when the scan contributed text to the route.
+    for (const addedGuideText of [false, true]) {
+      const detail = { id: Symbol(), action: "ocr", phase: "completed", addedGuideText };
+      bus.dispatchEvent(new CustomEvent(nanoActivityEvent, { detail }));
+      const message = toasts.children.at(-1).children[1].textContent;
+      assert.match(message, /^Tesseract terminó de leer la página\./u);
+      assert.equal(message.includes("la flecha esquive los rótulos"), addedGuideText);
+    }
   } finally {
     globalThis.setTimeout = originalSetTimeout;
     if (originalDocument) globalThis.document = originalDocument;
@@ -623,7 +632,10 @@ async function checkOcrControls() {
   const different = { ...source, text: "Apartment", top: 50 };
   const read = [];
   let attempts = 0;
-  const panel = createOcrPanel(ui, createCopy("es"), (owner, spans) => read.push([owner, spans]), async () => {
+  const panel = createOcrPanel(ui, createCopy("es"), (owner, spans) => {
+    read.push([owner, spans]);
+    return mergePageText([source], spans).length > 1;
+  }, async () => {
     assert.equal(highlighted, "true");
     if (++attempts === 1) throw new Error("OCR initialization failed");
     return [{ ...source, text: "Clty" }, different];

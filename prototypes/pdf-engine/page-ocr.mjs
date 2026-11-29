@@ -93,7 +93,7 @@ export async function recognizePage(page, annotationMode) {
  * Scan each page once as it is visited, keeping the viewer responsive and the worker serial.
  * @param {object} ui - Region highlight, status, and retry controls.
  * @param {object} copy - Viewer locale and message helpers.
- * @param {function(object,object[]):void} onRead - Apply the OCR spans to the active page.
+ * @param {function(object,object[]):boolean} onRead - Apply OCR and report whether it added guide obstacles.
  * @param {function(object):Promise<object[]>} read - Render and recognize a page.
  * @param {function():void} onChange - Refresh actions that depend on OCR completion.
  * @returns {object} Page selection, status refresh, and state query.
@@ -126,7 +126,7 @@ export function createOcrPanel(ui, copy, onRead, read, onChange = () => {}) {
    */
   function apply(page, state) {
     if (active !== page || !state.spans?.length || state.applied) return;
-    onRead(page, state.spans);
+    state.addedGuideText = onRead(page, state.spans);
     state.applied = true;
   }
 
@@ -150,7 +150,8 @@ export function createOcrPanel(ui, copy, onRead, read, onChange = () => {}) {
         state.phase = phase;
         refresh();
         if (active === page) onChange();
-        globalThis.dispatchEvent?.(new CustomEvent(nanoActivityEvent, { detail: { id, action: "ocr", phase } }));
+        const detail = { id, action: "ocr", phase, addedGuideText: state.addedGuideText };
+        globalThis.dispatchEvent?.(new CustomEvent(nanoActivityEvent, { detail }));
       }
       progress("started");
       try {

@@ -736,9 +736,10 @@ function storeCandidates(output, viewport, spans) {
  * Use recognized page text to fill gaps in captions and supporting context.
  * @param {object} sourcePage - The page that Tesseract scanned.
  * @param {object[]} spans - OCR spans in PDF page coordinates.
+ * @returns {boolean} Whether OCR added text to the guide's obstacle map.
  */
 function applyOcrText(sourcePage, spans) {
-  if (sourcePage !== page) return;
+  if (sourcePage !== page) return false;
   const viewport = page.getViewport({ scale: 1 });
   const boxes = new Map(fields.map(field => [field.id, fieldBox(viewport, field.rect)]));
   const printed = outsidePrintedSpans(fields, boxes, spans);
@@ -748,9 +749,10 @@ function applyOcrText(sourcePage, spans) {
   positionGuide();
   const original = pageSpans.get(page) ?? [];
   const combined = mergePageText(original, printed);
-  if (combined.length === original.length) return;
+  if (combined.length === original.length) return false;
   updatePageContext(viewport, combined);
   refreshPageNaming();
+  return true;
 }
 
 /**

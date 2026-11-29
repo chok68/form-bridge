@@ -123,6 +123,7 @@ const spanish = {
   "Tesseract is waiting to read this page.": "La página está en cola para Tesseract.",
   "Tesseract is reading the highlighted page.": "Tesseract está leyendo la página resaltada.",
   "Tesseract finished reading the page.": "Tesseract terminó de leer la página.",
+  "Tesseract finished reading the page. The viewer uses the detected text to route the arrow around labels.": "Tesseract terminó de leer la página. El visor usa el texto detectado para que la flecha esquive los rótulos.",
   "Tesseract could not read the page.": "Tesseract no pudo leer la página.",
   "Tesseract found no readable text.": "Tesseract no encontró texto legible.",
   "Retry Tesseract": "Reintentar Tesseract",

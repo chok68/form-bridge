@@ -37,7 +37,9 @@ export function mountNanoToasts(container, translate = text => text) {
    * @param {CustomEvent} event - The Nano request ID, operation, and stage.
    */
   function show({ detail }) {
-    const message = messages[detail?.action]?.[["started", "completed", "failed", "empty"].indexOf(detail.phase)];
+    const message = detail?.action === "ocr" && detail.phase === "completed" && detail.addedGuideText
+      ? "Tesseract finished reading the page. The viewer uses the detected text to route the arrow around labels."
+      : messages[detail?.action]?.[["started", "completed", "failed", "empty"].indexOf(detail.phase)];
     if (!message) return;
     display(detail.id, message, detail.phase, detail.action);
   }
