@@ -39,7 +39,7 @@ function assetPath(path) {
   if (/^\/(?:viewer\/)?(?:(app|fields|guide|requester-panel|declaration-panel|form-navigation|form-validation|field-guidance|form-context|uploaded-field-panel|localization|mc030-fields|irs1040-fields|page-name-panel|page-ocr)\.mjs|viewer\.css)$/.test(path)) {
     return resolve(root, path.split("/").at(-1));
   }
-  if (/^\/nano\/(field|declaration)-assistance\.mjs$/.test(path)) return resolve(root, ".." + path);
+  if (/^\/nano\/(field-assistance|declaration-assistance|form-review)\.mjs$/.test(path)) return resolve(root, ".." + path);
   if (/^\/nano\/nano-feedback\.(mjs|css)$/.test(path)) return resolve(root, ".." + path);
   if (/^\/ocr\/(?:worker\.min\.js|tesseract\.esm\.min\.js)$/.test(path)) {
     return resolve(root, "node_modules/tesseract.js/dist", path.split("/").at(-1));
@@ -60,7 +60,7 @@ function assetPath(path) {
  * @param {import("node:http").IncomingMessage} request - The incoming request.
  * @param {import("node:http").ServerResponse} response - The HTTP response.
  */
-async function serve(request, response) {
+export async function serve(request, response) {
   const pathname = new URL(request.url, "http://localhost").pathname;
   const path = pathname.startsWith(appPrefix + "/") ? pathname.slice(appPrefix.length) : pathname;
 
@@ -126,19 +126,23 @@ function findLanHost(preferred) {
   throw new Error("Set FORM_BRIDGE_HOST to one of this computer's private addresses: " + choices);
 }
 
-// Default to loopback for local development. The deployment image supplies a public bind address.
-try {
-  const host = process.argv.includes("--lan")
-    ? findLanHost(process.env.FORM_BRIDGE_HOST)
-    : process.env.FORM_BRIDGE_HOST || "127.0.0.1";
-  const port = Number(process.env.FORM_BRIDGE_PORT || process.env.PORT || 4173);
-  const server = createServer(serve).listen(port, host);
-  server.once("listening", () => console.log(`Form Bridge v${version} · http://${host}:${server.address().port}`));
-  server.once("error", error => {
+/** Start the viewer on loopback unless the command or environment supplies a different address. */
+function start() {
+  try {
+    const host = process.argv.includes("--lan")
+      ? findLanHost(process.env.FORM_BRIDGE_HOST)
+      : process.env.FORM_BRIDGE_HOST || "127.0.0.1";
+    const port = Number(process.env.FORM_BRIDGE_PORT || process.env.PORT || 4173);
+    const server = createServer(serve).listen(port, host);
+    server.once("listening", () => console.log(`Form Bridge v${version} · http://${host}:${server.address().port}`));
+    server.once("error", error => {
+      console.error("Could not start Form Bridge:", error.message);
+      process.exitCode = 1;
+    });
+  } catch (error) {
     console.error("Could not start Form Bridge:", error.message);
     process.exitCode = 1;
-  });
-} catch (error) {
-  console.error("Could not start Form Bridge:", error.message);
-  process.exitCode = 1;
+  }
 }
+
+if (import.meta.main) start();

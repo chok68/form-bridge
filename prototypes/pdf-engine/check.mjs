@@ -25,6 +25,7 @@ import { parsePageOrder } from "../nano/page-naming.mjs";
 import { createOcrPanel, mergePageText } from "./page-ocr.mjs";
 import { createRequesterPanel } from "./requester-panel.mjs";
 import { createUploadedFieldPanel } from "./uploaded-field-panel.mjs";
+import { serve } from "./server.mjs";
 
 const samples = new URL("../../docs/pdf-samples/", import.meta.url);
 const fonts = fileURLToPath(new URL("./node_modules/pdfjs-dist/standard_fonts/", import.meta.url));
@@ -32,6 +33,26 @@ const output = process.env.FORM_BRIDGE_CHECK_OUTPUT;
 const vaSample = "03-intermediate-va-21-4138.pdf";
 const mcSample = "02-intermediate-ca-mc030.pdf";
 const irsSample = "04-advanced-irs-1040.pdf";
+
+/** Check the versioned HTTP route used by a startup import before PDF.js can run. */
+async function checkReviewStartupAsset() {
+  const { version } = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8"));
+  const validationUrl = new URL(`/app/${version}/viewer/form-validation.mjs`, "http://localhost");
+  const url = new URL("../nano/form-review.mjs", validationUrl).pathname;
+  const response = {
+    setHeader() {},
+    writeHead(status, headers) {
+      this.status = status;
+      this.headers = headers;
+      return this;
+    },
+    end(body) { this.body = body; },
+  };
+  await serve({ method: "GET", url }, response);
+  assert.equal(response.status, 200, url);
+  assert.equal(response.headers["Content-Type"], "text/javascript");
+  assert.match(response.body.toString(), /export function reviewRequirements/u);
+}
 const cases = [
   [sample.pdfFile, 13],
   [mcSample, 32, "Times New Roman"],
@@ -1195,6 +1216,7 @@ async function check(name, count, translationFont) {
 }
 
 if (output) await mkdir(output, { recursive: true });
+await checkReviewStartupAsset();
 checkFormRules();
 checkNanoConversation();
 checkPageOrder();
