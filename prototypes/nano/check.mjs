@@ -195,10 +195,14 @@ test("Page naming uses local image batches and validates widget IDs and nearby e
       return {
         async prompt(messages, options) {
           const content = messages[0].content;
-          assert.deepEqual(options.responseConstraint.required, ["fields"]);
           assert.equal(content[1].value, mark);
           const batch = seen.at(-1);
           assert.ok(content[0].value.endsWith(JSON.stringify(batch)));
+          // A visual ordering request also uses the bundled SDK's local image path.
+          if (options.responseConstraint.required[0] === "order") {
+            return JSON.stringify({ order: batch.toReversed().map(target => target.id) });
+          }
+          assert.deepEqual(options.responseConstraint.required, ["fields"]);
           const result = batch.map(({ id }) => ({ id, titleEs: "Apellido", titleEn: "Last name", evidence: "LAST NAME" }));
           if (batch[0].id === "F1") {
             // Simulate a duplicate ID, a name borrowed from another area, and missing evidence.
@@ -246,6 +250,11 @@ test("Page naming uses local image batches and validates widget IDs and nearby e
   assert.deepEqual(batches, [[1, 2], [2, 2]]);
   assert.deepEqual(names.map(name => name.id), targets.slice(3).map(target => target.id));
   assert.deepEqual(activity, [["started", 12], ["completed", 12], ["started", 1], ["completed", 1]]);
+  const order = await library.orderPageFields(targets.slice(0, 3), async batch => {
+    seen.push(batch);
+    return { data: "AA==", targets: batch };
+  }, { isCurrent: () => true, onInference() {} });
+  assert.deepEqual(order, ["F3", "F2", "F1"]);
 });
 
 test("Cloud mode requires explicit project and App Check settings", () => {

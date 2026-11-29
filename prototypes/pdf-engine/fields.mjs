@@ -55,20 +55,22 @@ export function supportsTranslation(field) {
 }
 
 /**
- * Focus a single prominent text area when the page has one.
+ * Order PDF widgets by rows in the rendered page, including rotated pages.
  * @param {object[]} fields - Widgets on the current page.
- * @param {number} pageArea - Page area in PDF square points.
- * @returns {object|undefined} The first widget to select.
+ * @param {object} viewport - PDF.js viewport at scale one.
+ * @returns {object[]} The original widgets in visual reading order.
  */
-export function initialField(fields, pageArea) {
-  // Small text areas remain selectable without taking focus from the first editable field.
-  const prominent = fields.filter(field => {
-    if (!supportsTranslation(field)) return false;
-    const [left, bottom, right, top] = field.rect;
-    return Math.abs((right - left) * (top - bottom)) >= pageArea * .05;
-  });
-  return prominent.length === 1 ? prominent[0]
-    : fields.find(field => editorType(field) !== "unsupported") || fields[0];
+export function sortFieldsVisually(fields, viewport) {
+  const positioned = fields.map(field => ({ field, ...fieldBox(viewport, field.rect) }));
+  const rows = [];
+  // Anchor each row to its first widget so small vertical offsets cannot merge consecutive rows.
+  for (const item of positioned.sort((a, b) => a.top - b.top || a.left - b.left)) {
+    const row = rows.at(-1);
+    const anchor = row?.[0];
+    if (anchor && item.top - anchor.top <= Math.min(6, anchor.height / 3, item.height / 3)) row.push(item);
+    else rows.push([item]);
+  }
+  return rows.flatMap(row => row.toSorted((a, b) => a.left - b.left).map(item => item.field));
 }
 
 /**

@@ -2,7 +2,7 @@ const missingTitleThreshold = 3;
 const emptyBounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
 
 /**
- * Offer a one-page naming pass when several widgets have no readable label.
+ * Offer local image analysis for field names and reading order on the current page.
  * @param {Record<string,HTMLElement>} ui - Viewer elements indexed by ID.
  * @param {object} copy - Localized viewer messages.
  * @param {function(object,object[]):number} applyNames - Apply validated names to the originating page.
@@ -13,6 +13,7 @@ const emptyBounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -
 export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import("../nano-assistance.mjs"), showActiveFields = () => {}) {
   const panel = ui["page-naming"];
   const button = ui["name-page-fields"];
+  const orderButton = ui["order-page-fields"];
   const status = ui["page-naming-status"];
   const notes = new WeakMap();
   const { message } = copy;
@@ -27,12 +28,17 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
     const count = selected?.targets.length ?? 0;
     const note = selected && notes.get(selected.page);
     const enough = count >= missingTitleThreshold;
+    const canOrder = (selected?.editableCount ?? 0) > 1;
     panel.hidden = !selected;
     button.hidden = false;
+    orderButton.hidden = !canOrder;
+    orderButton.disabled = !canOrder || ready !== true || Boolean(running) || Boolean(selected?.locked);
     button.disabled = !enough || ready !== true || Boolean(running) || Boolean(selected?.locked) || Boolean(selected?.waitingForOcr);
     if (panel.hidden) return;
     if (note) message(status, ...note);
     else if (selected.unavailable) message(status, selected.unavailable);
+    else if (canOrder && ready === undefined) message(status, "Checking on-device image support…");
+    else if (canOrder && !ready) message(status, "Page naming needs a local Chrome model that accepts images.");
     else if (!count) message(status, "This page has no editable fields waiting for a name.");
     else if (!enough) message(status, "{0} unnamed fields. Page identification starts at three.", count);
     else if (selected.waitingForOcr) message(status, "Waiting for Tesseract before comparing labels with Nano.");
@@ -96,6 +102,38 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
     }
   }
   button.addEventListener("click", run);
+  orderButton.addEventListener("click", orderPage);
+
+  /** Analyze all editable widgets on the page in one marked image. */
+  async function orderPage() {
+    if (orderButton.disabled) return;
+    const { page, createSnapshot, createOrder } = selected;
+    const { targets, apply } = createOrder();
+    const isCurrent = () => selected?.page === page;
+    /** @param {string} key - Status text. @param {...number} values - Message values. */
+    function progress(key, ...values) {
+      if (!isCurrent()) return;
+      notes.set(page, [key, ...values]);
+      refresh();
+    }
+    running = page;
+    progress("Preparing the on-device model…");
+    try {
+      const order = await sdk.orderPageFields(targets, createSnapshot(), {
+        isCurrent,
+        onProgress: fraction => progress("Downloading the model… {0}%", Math.round(fraction * 100)),
+        onInference: () => progress("Nano is reading the field order…"),
+      });
+      if (isCurrent()) progress(order && apply(order) ? "Field order suggested by Nano on this device."
+        : "Nano could not determine the field order. The visual order remains available.");
+    } catch {
+      progress("Nano could not determine the field order. The visual order remains available.");
+    } finally {
+      if (!isCurrent()) notes.delete(page);
+      running = undefined;
+      refresh();
+    }
+  }
 
   /**
    * Show page naming once PDF.js has processed the current page.
@@ -104,7 +142,7 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
   function select(context) {
     if (running && selected?.page !== context?.page) showActiveFields([]);
     selected = context;
-    if ((context?.targets.length ?? 0) >= missingTitleThreshold) preparation ??= prepare();
+    if ((context?.targets.length ?? 0) >= missingTitleThreshold || (context?.editableCount ?? 0) > 1) preparation ??= prepare();
     refresh();
   }
 

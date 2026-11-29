@@ -5,7 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import {
-  applyValue, editorType, fieldBox, fieldMeasurementFont, fieldValue, initialField, multilineTextFits, readFields, supportsTranslation,
+  applyValue, editorType, fieldBox, fieldMeasurementFont, fieldValue, multilineTextFits, readFields, sortFieldsVisually, supportsTranslation,
 } from "./fields.mjs";
 import { guideRoute, textBoxes } from "./guide.mjs";
 import { formatRequester, sample } from "../nano/field-assistance.mjs";
@@ -20,6 +20,7 @@ import { createCopy } from "./localization.mjs";
 import { isMC030, mc030Guidance } from "./mc030-fields.mjs";
 import { findIRS1040Labels } from "./irs1040-fields.mjs";
 import { createPageNamePanel, groupPageTargets } from "./page-name-panel.mjs";
+import { parsePageOrder } from "../nano/page-naming.mjs";
 import { createOcrPanel, mergePageText } from "./page-ocr.mjs";
 import { createRequesterPanel } from "./requester-panel.mjs";
 import { createUploadedFieldPanel } from "./uploaded-field-panel.mjs";
@@ -254,7 +255,7 @@ async function checkFormValidationControls() {
 
 /** Wait for three missing field names and clear batch marks when results arrive or the page changes. */
 async function checkPageNamingControls() {
-  const ui = controls(["page-naming", "name-page-fields", "page-naming-status"]);
+  const ui = controls(["page-naming", "name-page-fields", "order-page-fields", "page-naming-status"]);
   const { promise, resolve } = Promise.withResolvers();
   const first = { pageNumber: 1 };
   const second = { pageNumber: 2 };
@@ -314,6 +315,15 @@ async function checkPageNamingControls() {
   assert.equal(applied[0].page, second);
   assert.equal(applied[0].proposals[0].field, targets[1].field);
   assert.deepEqual(marked, []);
+}
+
+/** Reject incomplete or invented model IDs before they can change field navigation. */
+function checkPageOrder() {
+  const targets = [{ id: "F1" }, { id: "F2" }, { id: "F3" }];
+  assert.deepEqual(parsePageOrder('{"order":["F2","F1","F3"]}', targets), ["F2", "F1", "F3"]);
+  assert.equal(parsePageOrder('{"order":["F2","F2","F3"]}', targets), undefined);
+  assert.equal(parsePageOrder('{"order":["F2","F1"]}', targets), undefined);
+  assert.equal(parsePageOrder('{"order":["F2","F1","F4"]}', targets), undefined);
 }
 
 /** Keep large batches bounded even where many fields occupy the same area. */
@@ -895,7 +905,8 @@ async function check(name, count, translationFont) {
     const viewport = page.getViewport({ scale: 1 });
     const pageWidgets = initial.filter(item => item.number === 1).map(item => item.field);
     const textField = requester ? widgets.find(field => field.fieldName === sample.widgetName)
-      : translation ? initialField(pageWidgets, viewport.width * viewport.height)
+      : translation ? pageWidgets.filter(supportsTranslation).sort((a, b) =>
+        (b.rect[2] - b.rect[0]) * (b.rect[3] - b.rect[1]) - (a.rect[2] - a.rect[0]) * (a.rect[3] - a.rect[1]))[0]
       : widgets.find(field => editorType(field) === "text" && field.multiLine) ||
       widgets.find(field => editorType(field) === "text" && (!field.maxLen || field.maxLen >= 12));
     assert.ok(textField, "editable text widget");
@@ -923,6 +934,9 @@ async function check(name, count, translationFont) {
       assert.deepEqual(pageWidgets.slice(0, 4).map(field => shortFieldLabel(field.alternativeText)), [
         "First name", "Middle initial", "Last name", "Veteran's Social Security Number",
       ]);
+      const visual = sortFieldsVisually(pageWidgets.toReversed(), viewport);
+      assert.deepEqual(visual.slice(0, 4), pageWidgets.slice(0, 4));
+      assert.equal(visual.at(-1), textField);
       const signedDate = initial.filter(({ field, number }) =>
         number === 2 && field.alternativeText?.startsWith("10. DATE SIGNED."));
       assert.deepEqual(signedDate.map(({ field }) => shortFieldLabel(field.alternativeText)), [
@@ -963,6 +977,7 @@ async function check(name, count, translationFont) {
 
 if (output) await mkdir(output, { recursive: true });
 checkFormRules();
+checkPageOrder();
 checkFormReviewEvidence();
 await checkFormValidationControls();
 checkPrintedLabels();

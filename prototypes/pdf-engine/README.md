@@ -15,7 +15,7 @@ npm start --prefix prototypes/pdf-engine
 ```
 
 Open http://127.0.0.1:4173. The first visit opens the Spanish interface and
-highlights **Observaciones** in the VA 21-4138 sample. Use **Idioma de la
+highlights the first visible editable field in the VA 21-4138 sample. Use **Idioma de la
 interfaz** to switch to English. The viewer remembers that choice, and switching
 keeps the open form and its drafts.
 
@@ -88,8 +88,12 @@ reading of the older value. Use **Aplicar al PDF** to write the English answer.
 If local inference is unavailable, each Firebase action asks permission to send
 the text used by that action.
 
-The lower cards show the current page, and **Campo siguiente** and **Campo
-anterior** move across pages. Signature fields can be located from their cards
+The lower cards follow visual order by row, and **Campo siguiente** and **Campo
+anterior** move across pages. Under **OCR y análisis de la página**, use
+**Ordenar campos con Nano** to let the local image model suggest a reading order
+based on the marked fields and printed layout on the current page. A complete
+suggestion updates the navigation and opens its first field if you have stayed on
+the same field. The image excludes editable field values. Signature fields can be located from their cards
 and are excluded from the editable-field count. **Revisar formulario** shows
 applied answers and unapplied drafts. In the Spanish
 interface it also shows available Spanish readings alongside the exact English
@@ -101,7 +105,7 @@ the viewer server and reload the Chrome tab to load that version.
 
 ## W-9S assistance pilot
 
-The bundled W-9S opens with **Requester's name and address** selected. On
+In the bundled W-9S, select **Requester's name and address**. On
 compatible desktop Chrome, use **Explain in Spanish** to request guidance
 through Firebase AI Logic in on-device mode. That request contains the public
 field description. Enter the name and address, or select **Use sample details**

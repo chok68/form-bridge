@@ -1,5 +1,5 @@
 import { getDocument, GlobalWorkerOptions, AnnotationMode, PermissionFlag } from "/pdfjs/build/pdf.mjs";
-import { applyValue, editorType, fieldBox, fieldValue, initialField, readFields, supportsTranslation } from "./fields.mjs";
+import { applyValue, editorType, fieldBox, fieldValue, readFields, sortFieldsVisually, supportsTranslation } from "./fields.mjs";
 import { attachPreviewDrag, guideRoute, textBoxes } from "./guide.mjs";
 import { sample } from "../nano/field-assistance.mjs";
 import { createDeclarationPanel } from "./declaration-panel.mjs";
@@ -275,6 +275,7 @@ function refreshPageNaming() {
   }
   const activePage = page;
   const viewport = activePage.getViewport({ scale: 1 });
+  const editable = fields.filter(field => editorType(field) !== "unsupported");
   const targets = fields.flatMap((field, index) => {
     const kind = editorType(field);
     if (kind === "unsupported" || !describeField(field, activePage.pageNumber, index + 1).missing) return [];
@@ -282,10 +283,47 @@ function refreshPageNaming() {
   });
   pageNaming.select({
     page: activePage, targets, locked: busy, aspectRatio: viewport.width / viewport.height,
+    editableCount: editable.length, createOrder: () => createPageOrder(activePage, viewport, editable),
     waitingForOcr: ["queued", "started"].includes(pageOcr.status()),
     isFocused: field => uploadedField.isAnalyzing(field),
     createSnapshot: () => createPageSnapshot(activePage, AnnotationMode.DISABLE),
   });
+}
+
+/**
+ * Tie a Nano reading order to the page and existing PDF widgets at the time of the request.
+ * @param {object} sourcePage - The active PDF.js page.
+ * @param {object} viewport - Page coordinates at scale one.
+ * @param {object[]} editable - Editable widgets visible to the model.
+ * @returns {object} Markers for Nano and a function that applies its validated order.
+ */
+function createPageOrder(sourcePage, viewport, editable) {
+  const originalSelection = active;
+  const byId = new Map();
+  const targets = editable.map((field, index) => {
+    const id = "F" + (index + 1);
+    byId.set(id, field);
+    return { id, kind: editorType(field), ...normalizePageBox(fieldBox(viewport, field.rect), viewport) };
+  });
+
+  /** @param {string[]} order - Validated widget IDs in the reading order. */
+  function apply(order) {
+    if (page !== sourcePage || busy) return false;
+    const ordered = order.map(id => byId.get(id));
+    let next = 0;
+    // Keep view-only positions and reuse the same objects that hold drafts and PDF values.
+    fields = fields.map(field => editorType(field) === "unsupported" ? field : ordered[next++]);
+    pageFields[sourcePage.pageNumber - 1] = fields;
+    refreshFieldLocations();
+    ui.hotspots.replaceChildren(...fields.map(makeHotspot));
+    refreshFieldList();
+    refreshFieldPresentation();
+    refreshFieldNavigation();
+    refreshHighlight();
+    if (active === originalSelection) void selectLocation({ page: sourcePage.pageNumber, field: ordered[0] });
+    return true;
+  }
+  return { targets, apply };
 }
 
 /**
@@ -518,16 +556,17 @@ async function openPdf(source, name) {
     const permissions = await pdf.getPermissions();
     canFill = !permissions || permissions.has(PermissionFlag.FILL_INTERACTIVE_FORMS) ||
       permissions.has(PermissionFlag.MODIFY_ANNOTATIONS);
-    pageFields = await Promise.all(Array.from({ length: pdf.numPages }, async (_, index) =>
-      readFields(await pdf.getPage(index + 1))
-    ));
+    pageFields = await Promise.all(Array.from({ length: pdf.numPages }, async (_, index) => {
+      const sourcePage = await pdf.getPage(index + 1);
+      const widgets = await readFields(sourcePage);
+      return sortFieldsVisually(widgets, sourcePage.getViewport({ scale: 1 }));
+    }));
     vaForm = isVaForm(pageFields);
     mc030Form = isMC030(pageFields);
-    fieldLocations = pageFields.flatMap((widgets, index) => widgets.map((field, position) => ({
-      field, page: index + 1, position: position + 1, editable: editorType(field) !== "unsupported",
-    })));
+    refreshFieldLocations();
     fileName = name;
-    await showPage(1);
+    const first = canFill && fieldLocations.find(location => location.editable);
+    await showPage(first?.page ?? 1, first?.field);
   } catch {
     pdf = page = undefined;
     fields = [];
@@ -539,6 +578,13 @@ async function openPdf(source, name) {
     setBusy(false);
   }
   if (active) focusFieldEditor();
+}
+
+/** Update the shared page, field card, and review sequence after ordering. */
+function refreshFieldLocations() {
+  fieldLocations = pageFields.flatMap((widgets, index) => widgets.map((field, position) => ({
+    field, page: index + 1, position: position + 1, editable: editorType(field) !== "unsupported",
+  })));
 }
 
 /**
@@ -559,8 +605,7 @@ async function showPage(number, preferred) {
   refreshPageNaming();
   message(ui["page-label"], "Page {0} of {1}", number, pdf.numPages);
   refreshFieldList();
-  const { width, height } = page.getViewport({ scale: 1 });
-  selectField(preferred || fields.find(isRequesterField) || initialField(fields, width * height));
+  selectField(preferred || (canFill && fields.find(field => editorType(field) !== "unsupported")) || fields[0]);
   ui["pdf-scroll"].scrollTop = 0;
   await paintPage();
   status(canFill ? "" : "This PDF restricts field editing.");

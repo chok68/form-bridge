@@ -5,7 +5,7 @@ import {
   buildFieldGuidancePrompt, buildPrompt, fieldGuidanceSchema, parseAssistance, parseFieldGuidance, responseSchema,
 } from "./field-assistance.mjs";
 import { addressSchema, buildAddressPrompt, parseAddressSuggestion } from "./address-assistance.mjs";
-import { buildPageNamingPrompt, pageNameSchema, parsePageNames } from "./page-naming.mjs";
+import { buildPageNamingPrompt, buildPageOrderPrompt, pageNameSchema, pageOrderSchema, parsePageNames, parsePageOrder } from "./page-naming.mjs";
 import { nanoActivityEvent } from "./nano-feedback.mjs";
 import { buildFormReviewPrompt, formReviewBatches, formReviewSchema, parseFormReview } from "./form-review.mjs";
 import {
@@ -295,6 +295,24 @@ export async function namePageFields(batches, snapshot, events) {
       if (events.isCurrent()) events.onNames(parsePageNames(response.text(), targets));
     }, false);
   }
+}
+
+/**
+ * Read the positions and printed layout of one page with the local image model.
+ * @param {object[]} fields - Existing widget IDs and normalized positions.
+ * @param {function(object[]):Promise<object>} snapshot - Render the marked page without editable values.
+ * @param {object} events - Model progress and page cancellation callbacks.
+ * @returns {Promise<string[]|undefined>} The validated reading order.
+ */
+export function orderPageFields(fields, snapshot, events) {
+  return requestFocusedLabel(pageOrderSchema, pageLanguageOptions, events, async model => {
+    const { data, targets } = await snapshot(fields);
+    if (!events.isCurrent()) return undefined;
+    const { response } = await generateWithActivity(model, [
+      { text: buildPageOrderPrompt(targets) }, { inlineData: { mimeType: "image/png", data } },
+    ]);
+    return events.isCurrent() ? parsePageOrder(response.text(), targets) : undefined;
+  });
 }
 
 /**
