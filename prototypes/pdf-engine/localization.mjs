@@ -180,6 +180,7 @@ const spanish = {
   "PDF instructions · Page {0}": "Instrucciones del PDF · Página {0}",
   "Enter a valid email address.": "Introduce un correo electrónico válido.",
   "Rule checked.": "Regla comprobada.",
+  "Validation error": "Error de validación",
   "Check this instruction manually.": "Comprueba esta instrucción manualmente.",
   "{0} Source on page {1}: “{2}”": "{0} Fuente en la página {1}: «{2}»",
   "Checking AI review availability…": "Comprobando si la revisión con IA está disponible…",

@@ -105,6 +105,13 @@ canvas { display: block; width: 100%; height: 100%; }
   background: #ffd77a58;
 }
 .paper:has(.hotspot[data-nano-active="true"]) .hotspot[aria-pressed="true"] { box-shadow: none; }
+/* Keep rule errors visible above the dimmed field highlight. */
+.hotspot.field-error, .hotspot.field-error:hover:not(:disabled), .hotspot.field-error[aria-pressed="true"] {
+  z-index: 2;
+  outline: 2px solid #b42318;
+  outline-offset: -1px;
+  background: #f0443826;
+}
 .connector { display: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
 
 /* Keep the reviewed draft and its source in the same editing panel. */
@@ -195,6 +202,8 @@ canvas { display: block; width: 100%; height: 100%; }
 .field-mark { align-self: center; color: var(--purple); font-weight: 790; }
 .field-mark.filled { color: #137151; }
 .field-mark.draft { color: #9d5c00; }
+.field-card.field-error, .review-entry.field-error { border: 1px solid #b42318; background: #fff2f0; }
+.field-error .field-mark, .review-validation .review-entry.field-error small { color: #a51d14; }
 
 /* Use a native dialog so Escape and focus restoration follow browser behavior. */
 .review-dialog {

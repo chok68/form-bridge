@@ -49,7 +49,7 @@ export function collectPdfRuleFields(entries, sources) {
     if (group.length < 2 || group.length !== group[0].count || !group.every((part, index) => part.number === index + 1)) continue;
     const first = group[0].entry;
     const saved = group.map(({ entry }) => typeof entry.saved === "string" ? entry.saved.trim() : "").join("");
-    local.set(first.field.id, { ...first, saved, filled: Boolean(saved) });
+    local.set(first.field.id, { ...first, saved, filled: Boolean(saved), widgets: group.map(({ entry }) => entry.field) });
     for (const { entry } of group.slice(1)) continuations.add(entry.field.id);
   }
   return { fields: candidates.filter(field => !continuations.has(field.id)), local };
@@ -200,10 +200,11 @@ export function validateForm(entries, sources) {
  * @param {function():Promise<object>} loadSdk - Load the browser inference module.
  * @param {function():Promise<object>} loadConfig - Load the viewer's public cloud settings.
  * @param {function(AbortSignal):Promise<object[]>} [readRulePages] - Load printed evidence across the document.
+ * @param {function(Set<object>):void} [onRulesChanged] - Refresh field markers after rules arrive.
  * @returns {object} Review lifecycle and export-control methods.
  */
 export function createFormValidation(ui, select, copy, readSources,
-  loadSdk = () => import("../nano-assistance.mjs"), loadConfig = loadCloudConfig, readRulePages) {
+  loadSdk = () => import("../nano-assistance.mjs"), loadConfig = loadCloudConfig, readRulePages, onRulesChanged = () => {}) {
   const { t, message } = copy;
   const button = ui["review-nano"];
   const pdfStatus = ui["validation-status"];
@@ -213,6 +214,9 @@ export function createFormValidation(ui, select, copy, readSources,
   const rulesButton = ui["extract-pdf-rules"];
   const rulesStatus = ui["pdf-rules-status"];
   const rulesList = ui["pdf-rule-items"];
+  const ruleCache = new WeakMap();
+  let documentKey;
+  let currentEntries = [];
   let review;
   let canDownload = false;
 
@@ -226,6 +230,7 @@ export function createFormValidation(ui, select, copy, readSources,
       message(rulesButton, review?.provider === "Nano" ? "Extract PDF rules with Nano"
         : review?.provider === "Firebase" ? "Extract PDF rules with Firebase" : "Extract PDF rules with AI");
       rulesButton.disabled = !review?.provider || !review.hasRuleDocument || review.running;
+      rulesButton.hidden = ruleCache.has(documentKey);
     }
   }
 
@@ -234,14 +239,15 @@ export function createFormValidation(ui, select, copy, readSources,
    * @param {object|undefined} entry - The target field or undefined for a document-wide rule.
    * @param {string} text - The localized warning to show under the field title.
    * @param {number} [page] - The source page for a document-wide rule.
+   * @param {boolean} [invalid] - Whether the item is a locally verified error.
    * @returns {HTMLLIElement} A field-specific review item.
    */
-  function warningItem(entry, text, page) {
+  function warningItem(entry, text, page, invalid = false) {
     const item = document.createElement("li");
     const action = document.createElement(entry ? "button" : "div");
     const title = document.createElement("strong");
     const detail = document.createElement("small");
-    action.className = "review-entry";
+    action.className = invalid ? "review-entry field-error" : "review-entry";
     title.textContent = entry ? t("{0} · Page {1}", entry.title, entry.page) : t("PDF instructions · Page {0}", page);
     detail.textContent = text;
     action.append(title, detail);
@@ -286,7 +292,10 @@ export function createFormValidation(ui, select, copy, readSources,
     pdfWarnings.replaceChildren(...findings.map(({ entry, key, format, width }) => warningItem(entry,
       t(key, copy.language === "es" ? format?.replaceAll("Y", "A") ?? width : format ?? width))));
     message(pdfStatus, findings.length ? "Check the fields below before downloading." : "The PDF rules found no issues in the editable fields.");
-    if (current.hasRuleDocument) current.ruleFields = collectPdfRuleFields(entries, sources);
+    if (current.hasRuleDocument && !ruleCache.has(documentKey)) {
+      current.sources = sources;
+      current.ruleFields = collectPdfRuleFields(entries, sources);
+    }
 
     // Only send applied text with its own PDF evidence. Passwords stay out of the model input.
     const reviewedFields = new Set();
@@ -301,10 +310,11 @@ export function createFormValidation(ui, select, copy, readSources,
       current.targets.push({ id: field.id, value: saved.trim().slice(0, 600), sources: evidence });
     }
     current.preparing = false;
+    refreshRuleResults();
     message(nanoStatus, current.targets.length ? "Checking AI review availability…"
       : "Apply a text answer in a field with a readable label to review it with AI.");
     renderControls();
-    if (current.targets.length || current.hasRuleDocument) await detectProvider(current);
+    if (current.targets.length || (current.hasRuleDocument && !ruleCache.has(documentKey))) await detectProvider(current);
   }
 
   /**
@@ -329,7 +339,9 @@ export function createFormValidation(ui, select, copy, readSources,
     }
     if (review !== current) return;
     if (current.targets.length) message(nanoStatus, current.provider ? "" : "AI review is unavailable. The PDF rules are still checked.");
-    if (rulesStatus && current.hasRuleDocument && !current.provider) message(rulesStatus, "AI rule extraction is unavailable.");
+    if (rulesStatus && current.hasRuleDocument && !current.provider && !ruleCache.has(documentKey)) {
+      message(rulesStatus, "AI rule extraction is unavailable.");
+    }
     renderControls();
   }
 
@@ -368,11 +380,51 @@ export function createFormValidation(ui, select, copy, readSources,
     }
   }
 
-  /** Extract rules on demand and apply only locally supported checks to the snapshot. */
+  /** Evaluate cached rules against the latest applied values and refresh the open list. */
+  function refreshRuleResults() {
+    const invalid = new Set();
+    const cached = ruleCache.get(documentKey);
+    if (!cached) return invalid;
+    const { local } = collectPdfRuleFields(currentEntries, cached.sources);
+    const items = [];
+    // Derive errors from saved answers each time, preserving the original citations.
+    for (const rule of cached.rules) {
+      const entry = local.get(rule.fieldId);
+      const { checked, warning, format } = evaluatePdfRule(rule, entry);
+      if (warning) {
+        for (const field of entry.widgets ?? [entry.field]) invalid.add(field);
+      }
+      if (!review || review.preparing) continue;
+      const summary = warning ? t(warning, copy.language === "es" ? format?.replaceAll("Y", "A") : format)
+        : t(checked ? "Rule checked." : "Check this instruction manually.");
+      items.push(warningItem(entry, t("{0} Source on page {1}: “{2}”", summary, rule.page, rule.quote), rule.page, Boolean(warning)));
+    }
+    if (review && !review.preparing) {
+      rulesList.replaceChildren(...items);
+      message(rulesStatus, items.length ? "{0} extracted {1} cited PDF rules." : "{0} found no rules it could cite.", cached.provider, items.length);
+    }
+    return invalid;
+  }
+
+  /**
+   * Bind validation to the current PDF instance and its latest applied answers.
+   * @param {object|undefined} key - The opened PDF document.
+   * @param {object[]} entries - Latest navigation records.
+   * @returns {Set<object>} Widgets with a confirmed rule violation.
+   */
+  function updateDocument(key, entries) {
+    if (key !== documentKey) close();
+    documentKey = key;
+    currentEntries = entries;
+    return refreshRuleResults();
+  }
+
+  /** Extract rules once for the open PDF, retaining the result across dialog openings. */
   async function runRuleExtraction() {
     const current = review;
-    if (!current?.provider || !current.hasRuleDocument || current.running) return;
-    const { provider, sdk, config, ruleFields, controller } = current;
+    const key = documentKey;
+    if (!key || !current?.provider || !current.hasRuleDocument || current.running || ruleCache.has(key)) return;
+    const { provider, sdk, config, ruleFields, controller, sources } = current;
     if (config && !globalThis.confirm(t("Send printed PDF excerpts and field labels to Firebase to extract rules? Form answers are excluded. Printed text may contain personal information."))) return;
     current.running = true;
     renderControls();
@@ -388,21 +440,10 @@ export function createFormValidation(ui, select, copy, readSources,
         },
       });
       if (review !== current) return;
-      const seen = new Set();
-      const items = [];
-      // Keep each cited rule once across overlapping excerpts and label manual checks explicitly.
-      for (const rule of rules) {
-        const key = JSON.stringify([rule.page, rule.fieldId, rule.kind, rule.quote]);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const entry = ruleFields.local.get(rule.fieldId);
-        const { checked, warning, format } = evaluatePdfRule(rule, entry);
-        const summary = warning ? t(warning, copy.language === "es" ? format?.replaceAll("Y", "A") : format)
-          : t(checked ? "Rule checked." : "Check this instruction manually.");
-        items.push(warningItem(entry, t("{0} Source on page {1}: “{2}”", summary, rule.page, rule.quote), rule.page));
-      }
-      rulesList.replaceChildren(...items);
-      message(rulesStatus, items.length ? "{0} extracted {1} cited PDF rules." : "{0} found no rules it could cite.", provider, items.length);
+      // Overlapping excerpts may produce the same citation more than once.
+      const unique = new Map(rules.map(rule => [JSON.stringify([rule.page, rule.fieldId, rule.kind, rule.quote]), rule]));
+      ruleCache.set(key, { rules: [...unique.values()], provider, sources });
+      onRulesChanged(refreshRuleResults());
     } catch {
       if (review === current) message(rulesStatus, "{0} could not extract the PDF rules.", provider);
     } finally {
@@ -422,5 +463,5 @@ export function createFormValidation(ui, select, copy, readSources,
 
   button.addEventListener("click", runReview);
   rulesButton?.addEventListener("click", runRuleExtraction);
-  return { open, close, allowDownload };
+  return { open, close, allowDownload, updateDocument };
 }

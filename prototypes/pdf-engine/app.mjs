@@ -472,7 +472,7 @@ function refreshFieldNavigation() {
       spanish: narrative && declaration.getSpanishReading(field, preview),
     }];
   }) : [];
-  navigation.render(entries, active, busy, Boolean(pdf && canFill));
+  navigation.render(entries, active, busy, Boolean(pdf && canFill), pdf);
 }
 
 /**
@@ -808,6 +808,7 @@ function makeHotspot(field, index) {
   button.type = "button";
   button.className = "hotspot";
   button.dataset.field = field.id;
+  navigation.markRuleError(button);
   button.setAttribute("data-nano-active", String(nanoActive.has(field)));
   button.setAttribute("aria-label", describeField(field, page.pageNumber, index + 1).option);
 

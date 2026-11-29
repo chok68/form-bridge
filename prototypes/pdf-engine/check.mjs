@@ -350,6 +350,7 @@ async function checkFormValidationControls() {
   let cloudConfigured = true;
   let cloudCalls = 0;
   let extractionCalls = 0;
+  let flagged = new Set();
   const rulePages = [{ page: 2, text: "E-Mail Address (Optional)" }];
   const cloudConfig = {};
   const previousDocument = globalThis.document;
@@ -394,7 +395,7 @@ async function checkFormValidationControls() {
         onProgress(1, 1);
         return complete.promise;
       },
-    }), async () => cloudConfig, async () => rulePages);
+    }), async () => cloudConfig, async () => rulePages, invalid => { flagged = invalid; });
     review.allowDownload(true);
     const opening = review.open([address, password, date]);
     assert.equal(ui["review-download"].disabled, true);
@@ -461,6 +462,8 @@ async function checkFormValidationControls() {
 
     // Cloud rule extraction sends only the printed source and performs the email check locally.
     availability = "unavailable";
+    const pdf = {};
+    review.updateDocument(pdf, [labeled[1]]);
     await review.open([labeled[1]]);
     const extraction = ui["extract-pdf-rules"];
     assert.equal(extraction.textContent, "Extraer reglas del PDF con Firebase");
@@ -474,8 +477,27 @@ async function checkFormValidationControls() {
     extraction.dispatchEvent(new Event("click"));
     await setImmediate();
     assert.equal(extractionCalls, 1);
+    assert.deepEqual(flagged, new Set([labeled[1].field]));
+    assert.match(ui["pdf-rule-items"].children[0].children[0].className, /field-error/u);
     assert.match(ui["pdf-rule-items"].children[0].children[0].children[1].textContent,
       /Introduce un correo electrónico válido.*página 2/u);
+
+    // Reopening reuses the citation without another inference and applies it to the new saved value.
+    review.close();
+    const corrected = { ...labeled[1], saved: "ana@example.com" };
+    assert.equal(review.updateDocument(pdf, [corrected]).size, 0);
+    await review.open([corrected]);
+    assert.equal(extraction.hidden, true);
+    extraction.dispatchEvent(new Event("click"));
+    assert.equal(extractionCalls, 1);
+    assert.equal(ui["pdf-rule-items"].children[0].children[0].className, "review-entry");
+    assert.match(ui["pdf-rule-items"].children[0].children[0].children[1].textContent, /Regla comprobada.*página 2/u);
+
+    // Another PDF with the same widget ID must start with its own rules and no error marker.
+    assert.equal(review.updateDocument({}, [labeled[1]]).size, 0);
+    await review.open([labeled[1]]);
+    assert.equal(extraction.hidden, false);
+    assert.equal(ui["pdf-rule-items"].children.length, 0);
     review.close();
   } finally {
     if (previousConfirm) globalThis.confirm = previousConfirm;

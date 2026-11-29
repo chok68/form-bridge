@@ -40,10 +40,12 @@ export function createFormNavigation(ui, select, copy = createCopy(), readValida
   const { t } = copy;
   const cards = ui["field-cards"];
   const dialog = ui["review-dialog"];
-  const validation = createFormValidation(ui, go, copy, readValidationSources, undefined, undefined, readRulePages);
+  const validation = createFormValidation(ui, go, copy, readValidationSources, undefined, undefined, readRulePages, showRuleErrors);
   let entries = [];
   let current = -1;
   let busy = false;
+  let ruleErrors = new Set();
+  let invalidIds = new Set();
 
   /**
    * Move to the selected field and close the review if it was open.
@@ -81,12 +83,14 @@ export function createFormNavigation(ui, select, copy = createCopy(), readValida
     button.title = entry.title;
     button.setAttribute("data-nano-active", String(entry.nano === true));
     if (!review && entries[current] === entry) button.setAttribute("aria-current", "step");
+    const invalid = ruleErrors.has(entry.field);
+    if (invalid) button.classList.add("field-error");
     mark.className = "field-mark " + entry.status.toLowerCase().replaceAll(" ", "-");
     mark.setAttribute("aria-hidden", "true");
-    mark.textContent = { Empty: "○", Draft: "◷", Filled: "✓", "View only": "–" }[entry.status];
+    mark.textContent = invalid ? "!" : { Empty: "○", Draft: "◷", Filled: "✓", "View only": "–" }[entry.status];
     title.textContent = entry.title;
     if (entry.nano) title.prepend(createNanoIcon());
-    note.textContent = t("Page {0} · {1}", entry.page, t(entry.status));
+    note.textContent = t("Page {0} · {1}", entry.page, t(invalid ? "Validation error" : entry.status));
     text.append(title, note);
     if (review && entry.preview) {
       // Show the verified Spanish reading next to the exact field value that will be exported.
@@ -124,8 +128,9 @@ export function createFormNavigation(ui, select, copy = createCopy(), readValida
       : filled.length ? t(filled.length === 1 ? "1 filled field in this copy." : "{0} filled fields in this copy.", filled.length)
         : t("Apply an answer to see it here.");
 
-    // Keep review focused on filled or edited fields in documents with many widgets.
-    ui["review-items"].replaceChildren(...[...drafts, ...filled].map(entry => {
+    // Include empty fields when a cached rule says they must be filled.
+    const missing = entries.filter(entry => entry.status === "Empty" && ruleErrors.has(entry.field));
+    ui["review-items"].replaceChildren(...[...drafts, ...filled, ...missing].map(entry => {
       const item = document.createElement("li");
       item.append(buttonFor(entry, true));
       return item;
@@ -209,16 +214,44 @@ export function createFormNavigation(ui, select, copy = createCopy(), readValida
   });
 
   /**
+   * Mark a visible widget without changing its focus or ordinary label.
+   * @param {HTMLButtonElement} button - The widget overlay identified by its PDF field ID.
+   */
+  function markRuleError(button) {
+    const invalid = invalidIds.has(button.dataset.field);
+    button.classList.toggle("field-error", invalid);
+    if (invalid) button.setAttribute("aria-description", t("Validation error"));
+    else button.removeAttribute("aria-description");
+  }
+
+  /**
+   * Refresh error indicators after applying an answer or extracting rules.
+   * @param {Set<object>} invalid - Widgets that violate a checked rule.
+   */
+  function showRuleErrors(invalid) {
+    ruleErrors = invalid;
+    invalidIds = new Set([...invalid].map(field => field.id));
+    for (const button of ui.hotspots.children) markRuleError(button);
+    const selected = entries[current];
+    const onPage = selected ? entries.filter(entry => entry.page === selected.page) : [];
+    const first = Math.max(0, Math.min(onPage.indexOf(selected) - 1, onPage.length - 3));
+    cards.replaceChildren(...onPage.slice(first, first + 3).map(entry => buttonFor(entry)));
+    if (dialog.open) renderReview();
+  }
+
+  /**
    * Refresh the view from actual PDF field values and local drafts.
    * @param {object[]} nextEntries - Navigable fields across the document.
    * @param {object|undefined} field - Currently selected widget.
    * @param {boolean} locked - Whether rendering or export is busy.
    * @param {boolean} canDownload - Whether document permissions allow export.
+   * @param {object|undefined} document - The opened PDF instance.
    */
-  function render(nextEntries, field, locked, canDownload) {
+  function render(nextEntries, field, locked, canDownload, document) {
     entries = nextEntries;
     current = entries.findIndex(entry => entry.field === field);
     busy = locked;
+    const invalid = validation.updateDocument(document, entries);
     validation.allowDownload(canDownload && !busy);
     const editable = entries.filter(entry => entry.editable);
     const selected = entries[current];
@@ -232,12 +265,9 @@ export function createFormNavigation(ui, select, copy = createCopy(), readValida
     ui["field-progress"].max = Math.max(1, editable.length);
     ui["field-progress"].value = filled;
     ui["field-progress"].setAttribute("aria-valuetext", t("{0} of {1} filled", filled, editable.length));
-    const onPage = selected ? entries.filter(entry => entry.page === selected.page) : [];
-    const first = Math.max(0, Math.min(onPage.indexOf(selected) - 1, onPage.length - 3));
-    cards.replaceChildren(...onPage.slice(first, first + 3).map(entry => buttonFor(entry)));
-    if (dialog.open) renderReview();
+    showRuleErrors(invalid);
   }
 
-  return { render, openReview, closeReview, goToNextEditable };
+  return { render, openReview, closeReview, goToNextEditable, markRuleError };
 }
 
