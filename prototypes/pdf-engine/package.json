@@ -1,0 +1,17 @@
+{
+  "name": "form-bridge-pdf-engine",
+  "version": "0.5.21",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "lan": "node server.mjs --lan",
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/spa": "1.0.0",
+    "pdfjs-dist": "6.5.438",
+    "tesseract.js": "7.0.0"
+  }
+}

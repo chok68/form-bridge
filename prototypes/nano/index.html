@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Form Bridge · Nano Playground</title>
+  <link rel="stylesheet" href="/nano-feedback.css">
+  <style>
+    /* Use the same indigo and neutral surfaces as the form prototype. */
+    :root { font: 16px/1.5 system-ui, sans-serif; color: #191b31; background: #eef0f7; --accent: #4625d3; --line: #d4d8e6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { padding: 16px clamp(16px, 4vw, 40px); background: #fff; border-bottom: 1px solid var(--line); font-weight: 800; }
+    main { max-width: 1040px; margin: auto; padding: 28px clamp(16px, 4vw, 40px); }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(1.65rem, 4vw, 2.25rem); letter-spacing: -.04em; margin-bottom: 6px; }
+    h2 { font-size: 1.18rem; }
+    .muted { color: #525a71; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
+    .card { min-width: 0; background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+    .card > * + * { margin-top: 12px; }
+    label, dt { display: block; font-weight: 650; }
+    textarea, button { font: inherit; }
+    textarea { width: 100%; display: block; border: 1px solid var(--line); border-radius: 8px; padding: 9px; margin-top: 5px; resize: vertical; }
+    button { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; color: inherit; background: #fff; }
+    button:not(:disabled) { cursor: pointer; }
+    button:disabled { opacity: .55; }
+    button.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+    :focus-visible { outline: 3px solid #8059ff; outline-offset: 3px; }
+    #status { padding: 12px; border-radius: 10px; background: #f1edfc; overflow-wrap: anywhere; }
+    #status.error { color: #9b2135; background: #fff0f4; }
+    ol { margin: 6px 0 0; padding-left: 25px; }
+    #proposed, #cloud-sample, #cloud-translation { white-space: pre-wrap; }
+    dd { margin: 0 0 10px; overflow-wrap: anywhere; }
+    details { margin-top: 18px; }
+    [hidden] { display: none !important; }
+    @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>Form Bridge · Nano Playground</header>
+  <main>
+    <h1>Try bilingual field assistance</h1>
+    <p class="muted">IRS W-9S · Part III · Sample data</p>
+    <div class="grid">
+      <!-- Keep the exact source field and the input visible beside the result. -->
+      <section class="card" aria-labelledby="field-label">
+        <h2 id="field-label">
+          <span class="nano-icon" id="field-nano-icon" aria-hidden="true" hidden>✨</span>
+          <span id="field-label-text"></span>
+        </h2>
+        <p class="muted" id="field-context"></p>
+        <label for="requester-name">Requester name
+          <textarea id="requester-name" rows="1" maxlength="120"></textarea>
+        </label>
+        <label for="requester-address">Requester address
+          <textarea id="requester-address" rows="2" maxlength="250"></textarea>
+        </label>
+        <button id="run-local" class="primary" type="button" disabled>Run on device</button>
+        <button id="run-hybrid" type="button" disabled>Run with cloud fallback</button>
+        <button id="run-cloud" type="button" disabled>Test Firebase with sample text</button>
+        <p id="cloud-note" class="muted"></p>
+      </section>
+      <!-- Separate the result from its measured execution source and timings. -->
+      <section class="card" aria-labelledby="result-heading">
+        <h2 id="result-heading">Result</h2>
+        <p id="status" role="status">Checking this browser…</p>
+        <div id="result" hidden>
+          <dl id="requester-result">
+            <dt>Explanation · Spanish</dt>
+            <dd id="explanation" lang="es"></dd>
+            <dt>Text to insert · unchanged</dt>
+            <dd id="proposed"></dd>
+          </dl>
+          <dl id="cloud-result" hidden>
+            <dt>Sample text · Spanish</dt>
+            <dd id="cloud-sample" lang="es"></dd>
+            <dt>Translation · English</dt>
+            <dd id="cloud-translation"></dd>
+          </dl>
+          <dl>
+            <dt>Inference source</dt>
+            <dd id="source"></dd>
+            <dt>Initialization and inference</dt>
+            <dd id="timing"></dd>
+          </dl>
+        </div>
+      </section>
+    </div>
+    <details id="run-history" hidden>
+      <summary>Run timings</summary>
+      <ol id="history"></ol>
+    </details>
+    <details>
+      <summary>Chrome and Firebase setup</summary>
+      <p>Open this page in a compatible desktop Chrome with the built-in model available. The model may need a one-time download. Cloud fallback requires a configured Firebase project and App Check.</p>
+    </details>
+  </main>
+  <div class="nano-toasts" id="nano-toasts" role="status" aria-live="polite"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

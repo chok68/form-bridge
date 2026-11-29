@@ -1,0 +1,10 @@
+{
+  "firebase": {
+    "apiKey": "YOUR_FIREBASE_WEB_API_KEY",
+    "appId": "YOUR_FIREBASE_WEB_APP_ID",
+    "projectId": "YOUR_FIREBASE_PROJECT_ID"
+  },
+  "appCheckSiteKey": "YOUR_RECAPTCHA_ENTERPRISE_SITE_KEY",
+  "enableAppCheckDebug": false,
+  "cloudModel": "gemini-3.5-flash-lite"
+}

@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Form Bridge — PDF workspace</title>
+  <link rel="stylesheet" href="/app/{{version}}/viewer/viewer.css">
+  <link rel="stylesheet" href="/app/{{version}}/nano/nano-feedback.css">
+</head>
+<body>
+  <!-- Select a blank sample or open a local PDF. -->
+  <header class="app-header">
+    <div class="top">
+      <h1 class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 24" fill="none" aria-hidden="true">
+          <path d="M1 20h30M4 23v-6m24 6v-6M5 19c3-5 7-9 11-9s8 4 11 9M9 19v-4m7 4V4m7 15v-4" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>
+        </svg>
+        Form Bridge <small>v{{version}}</small>
+      </h1>
+      <div class="top-controls">
+        <select id="language" data-copy-aria aria-label="Interface language">
+          <option value="es" lang="es">Español</option>
+          <option value="en" lang="en">English</option>
+        </select>
+        <select id="samples" data-copy-aria aria-label="Sample PDF">
+          <option value="03-intermediate-va-21-4138.pdf" selected>VA 21-4138</option>
+          <option value="01-basic-irs-w9s.pdf">IRS W-9S</option>
+          <option value="02-intermediate-ca-mc030.pdf">California MC-030</option>
+          <option value="04-advanced-irs-1040.pdf">IRS 1040</option>
+          <option value="05-advanced-gsa-sf1199a.pdf">GSA SF 1199A</option>
+        </select>
+        <label class="file-picker" for="file"><span data-copy>Open</span>
+          <input id="file" type="file" accept="application/pdf,.pdf" data-copy-aria aria-label="Open PDF">
+        </label>
+        <button id="review-form" type="button" aria-haspopup="dialog" disabled data-copy>Review</button>
+        <button class="primary" id="download" type="button" aria-haspopup="dialog" disabled data-copy>Download</button>
+        <div class="page-controls">
+          <button id="previous-page" disabled type="button" data-copy-aria aria-label="Previous page">‹</button>
+          <span id="page-label" data-copy>Page</span>
+          <button id="next-page" disabled type="button" data-copy-aria aria-label="Next page">›</button>
+        </div>
+        <button id="focus" type="button" aria-pressed="true" data-copy>Highlight</button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <p class="status" id="status" role="status" data-copy>Opening sample…</p>
+    <div class="workspace" id="workspace">
+      <!-- The field list provides a keyboard alternative to page hotspots. -->
+      <section class="panel" id="assist-panel" aria-labelledby="heading">
+        <div class="field-heading">
+          <span class="nano-icon" id="heading-nano-mark" aria-hidden="true" hidden>✨</span>
+          <h2 id="heading" tabindex="-1" data-copy>Choose a field</h2>
+          <button id="field-info" class="info-button" type="button" aria-haspopup="dialog" aria-controls="uploaded-field-help" data-copy-aria aria-label="Open field help" disabled>i</button>
+        </div>
+        <form id="editor" hidden>
+          <fieldset class="editor-fields" id="editor-fields">
+            <div class="editor-row">
+              <label class="control translation-input" for="declaration-source"><span data-copy>Spanish draft</span>
+                <textarea id="declaration-source" lang="es" rows="4"></textarea>
+              </label>
+              <div class="actions translation-actions">
+                <button id="declaration-translate" type="button" aria-controls="answer" disabled data-copy data-copy-aria aria-label="Translate to English">Translate</button>
+                <button id="declaration-cloud" type="button" aria-controls="declaration-consent" hidden disabled data-copy data-copy-aria aria-label="Translate with Firebase">Firebase</button>
+              </div>
+              <label id="text-control" class="control" for="answer">
+                <span id="answer-label">Field value</span>
+                <textarea id="answer" rows="2" aria-describedby="declaration-issues"></textarea>
+              </label>
+            </div>
+            <label id="checkbox-control" for="checked" hidden>
+              <input id="checked" type="checkbox"> <span data-copy>Selected</span>
+            </label>
+            <div class="translation-feedback" id="declaration-panel" hidden>
+              <div class="suggestion" id="declaration-consent" hidden>
+                <p data-copy>Send the Spanish text in this field to Firebase for translation?</p>
+                <div class="actions">
+                  <button id="declaration-send" type="button" data-copy>Send text and translate</button>
+                  <button id="declaration-cancel" type="button" data-copy>Cancel</button>
+                </div>
+              </div>
+              <p class="model-status" id="declaration-status" role="status" data-copy>Checking for on-device translation…</p>
+            </div>
+          </fieldset>
+          <button class="primary" type="submit" data-copy data-copy-aria aria-label="Apply answer">Apply</button>
+          <div id="declaration-review" hidden>
+            <strong data-copy>Check numbers and times</strong>
+            <p id="declaration-issues" role="status"></p>
+            <button id="declaration-fix" type="button" hidden data-copy>Use the original number</button>
+          </div>
+          <div class="spanish-review" id="spanish-review" hidden>
+            <div class="actions">
+              <button id="back-translate" type="button" aria-controls="back-result" data-copy>Review in Spanish</button>
+              <button id="back-cloud" type="button" aria-controls="back-consent" hidden data-copy>Review in Spanish with Firebase</button>
+            </div>
+            <div class="suggestion" id="back-consent" hidden>
+              <p data-copy>Send the current English draft to Firebase to see what it says in Spanish?</p>
+              <div class="actions">
+                <button id="back-send" type="button" data-copy>Send text and translate</button>
+                <button id="back-cancel" type="button" data-copy>Cancel</button>
+              </div>
+            </div>
+            <p class="model-status" id="back-status" role="status"></p>
+            <div class="back-result" id="back-result" hidden>
+              <strong data-copy>Machine translation of the English draft</strong>
+              <p id="back-text" lang="es" aria-live="polite"></p>
+            </div>
+          </div>
+        </form>
+        <p id="field-status" role="status"></p>
+        <!-- The pilot previews typed details and offers an optional local address edit. -->
+        <fieldset class="assistance" id="requester-panel" hidden>
+          <legend data-copy>Requester details</legend>
+          <p class="model-status" id="requester-model-status" role="status" data-copy>Checking for on-device guidance…</p>
+          <label class="control" for="requester-name"><span data-copy>Requester name</span>
+            <input id="requester-name" type="text">
+          </label>
+          <label class="control" for="requester-address"><span data-copy>Mailing address</span>
+            <textarea id="requester-address" rows="2"></textarea>
+          </label>
+          <div class="actions">
+            <button id="requester-example" type="button" data-copy>Use sample details</button>
+            <button id="requester-correct" type="button" aria-controls="address-suggestion" disabled data-copy>Suggest address correction</button>
+          </div>
+          <div class="suggestion" id="address-suggestion" hidden>
+            <strong data-copy>Address suggestion</strong>
+            <p id="address-candidate"></p>
+            <p id="address-note" lang="es" hidden></p>
+            <button id="address-accept" type="button" data-copy>Use suggestion</button>
+          </div>
+        </fieldset>
+        <div class="field-tools">
+          <details class="field-picker form-context" id="form-context" hidden>
+            <summary data-copy>Form and field context</summary>
+            <p id="form-context-summary" class="form-context-summary" lang="es" hidden></p>
+            <p id="form-context-title" class="form-context-title" hidden></p>
+            <p id="form-context-section" hidden></p>
+            <p id="form-context-instructions" hidden></p>
+            <p id="form-context-nearby" hidden></p>
+            <p class="field-reference model-status" id="field-reference"></p>
+          </details>
+          <details class="field-picker" id="field-picker" hidden>
+            <summary data-copy>Find a field on this page</summary>
+            <select id="field-list" data-copy-aria aria-label="Fields on this page" disabled></select>
+          </details>
+          <details class="field-picker" id="page-reading-tools">
+            <summary data-copy>OCR and page analysis</summary>
+            <p class="model-status" id="ocr-status" role="status" hidden></p>
+            <button id="ocr-retry" type="button" hidden data-copy>Retry Tesseract</button>
+            <div id="page-naming" hidden>
+              <p class="model-status" id="page-naming-status" role="status"></p>
+              <div class="actions">
+                <button id="name-page-fields" type="button" disabled data-copy>Identify fields on this page with Nano</button>
+                <button id="show-active-nano-group" type="button" hidden data-copy>Show active group</button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+      <!-- A canvas shows the original page. Buttons sit on its widget coordinates. -->
+      <section id="viewer" data-copy-aria aria-label="PDF viewer">
+        <div class="pdf-scroll" id="pdf-scroll" tabindex="0" role="region" data-copy-aria aria-label="PDF page preview">
+          <div class="paper focus" id="paper">
+            <canvas id="canvas" data-copy-aria aria-label="PDF page preview"></canvas>
+            <div class="hotspots" id="hotspots"></div>
+          </div>
+        </div>
+      </section>
+      <svg class="connector" id="connector" aria-hidden="true">
+        <defs>
+          <marker id="pdf-arrow" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="10" refX="7" refY="5" orient="auto">
+            <path d="M2 1.5L7 5L2 8.5" fill="none" stroke="#532ce8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+        </defs>
+        <path id="guide" fill="none" stroke="#532ce8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#pdf-arrow)"/>
+      </svg>
+    </div>
+  </main>
+  <!-- The tray follows the active field across page boundaries. -->
+  <footer class="tray" id="field-tray" hidden>
+    <progress id="field-progress" data-copy-aria aria-label="Form completion" max="1" value="0"></progress>
+    <div class="tray-inner">
+      <nav class="field-navigation" data-copy-aria aria-label="Nearby fields">
+        <button id="previous-field" type="button" disabled data-copy-aria aria-label="Previous field">‹</button>
+        <div class="cards" id="field-cards"></div>
+        <button id="next-field" type="button" disabled data-copy-aria aria-label="Next field">›</button>
+      </nav>
+    </div>
+  </footer>
+  <dialog class="review-dialog field-help-dialog" id="uploaded-field-help" aria-labelledby="field-assistance-title">
+    <div class="review-heading">
+      <h2 id="field-assistance-title" data-copy>Identification and explanation</h2>
+      <button class="close-button" id="close-field-info" type="button" data-copy-aria aria-label="Close field help">×</button>
+    </div>
+    <p class="model-status" id="page-field-name-source" hidden data-copy>Name suggested by Nano from the crop and available text sources.</p>
+    <p id="field-help" aria-live="polite"></p>
+    <button id="explain-field" type="button" aria-controls="field-help" disabled data-copy>Explain this field in Spanish</button>
+    <p class="model-status" id="uploaded-field-status" role="status"></p>
+    <div id="requester-help" hidden>
+      <button id="requester-explain" type="button" aria-controls="requester-explanation" disabled data-copy>Explain in Spanish</button>
+      <p class="model-status" id="requester-explanation-status" role="status"></p>
+      <p id="requester-explanation" lang="es" hidden></p>
+    </div>
+  </dialog>
+  <dialog class="review-dialog" id="review-dialog" aria-labelledby="review-title">
+    <div class="review-heading">
+      <h2 id="review-title" data-copy>Review your form</h2>
+      <button class="close-button" id="close-review" type="button" data-copy-aria aria-label="Close review">×</button>
+    </div>
+    <p class="review-summary" id="review-summary"></p>
+    <!-- Report PDF rules and local Nano suggestions before the editable copy is exported. -->
+    <section class="review-validation" aria-labelledby="validation-title">
+      <h3 id="validation-title" data-copy>Validation before download</h3>
+      <p class="review-summary" id="validation-status" role="status"></p>
+      <ul class="review-items validation-warnings" id="validation-warnings"></ul>
+      <button id="review-nano" type="button" aria-describedby="validation-nano-status" disabled data-copy>Review answers with Nano on this device</button>
+      <p class="review-summary" id="validation-nano-status" role="status"></p>
+      <ul class="review-items validation-warnings" id="validation-nano-warnings"></ul>
+    </section>
+    <ul class="review-items" id="review-items"></ul>
+    <div class="actions review-actions">
+      <button class="primary" id="review-download" type="button" data-copy data-copy-aria aria-label="Download PDF copy">Download</button>
+    </div>
+  </dialog>
+  <div class="nano-toasts" id="nano-toasts" role="status" aria-live="polite"></div>
+  <script type="module" src="/app/{{version}}/viewer/app.mjs"></script>
+</body>
+</html>

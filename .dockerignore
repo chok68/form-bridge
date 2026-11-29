@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!prototypes/
+!prototypes/pdf-engine/
+!prototypes/pdf-engine/*.mjs
+!prototypes/pdf-engine/*.html
+!prototypes/pdf-engine/*.css
+!prototypes/pdf-engine/package*.json
+!prototypes/nano/
+!prototypes/nano/*.mjs
+!prototypes/nano/*.css
+!prototypes/nano/package*.json
+!docs/
+!docs/pdf-samples/
+!docs/pdf-samples/*.pdf

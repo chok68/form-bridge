@@ -1,0 +1,14 @@
+{
+  "name": "form-bridge-nano",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node --test check.mjs"
+  },
+  "dependencies": {
+    "firebase": "13.4.0",
+    "esbuild": "0.27.2"
+  }
+}
