@@ -28,11 +28,18 @@ start_container() {
     -p 127.0.0.1:8080:8080 "$@" "$image_ref" >/dev/null
 }
 
-## Check the viewer and its Firebase configuration endpoint using HTTP GET.
+## Wait for the viewer and Firebase configuration endpoint to respond to HTTP GET.
 check_container() {
-  curl -fsS --retry 5 --retry-delay 1 --retry-connrefused --max-time 3 \
-    -o /dev/null "$health_url/" &&
-  curl -fsS --max-time 3 -o /dev/null "$health_url/config.json"
+  local attempt
+  # Docker may publish the port before Node listens, which can reset the first requests.
+  for ((attempt = 1; attempt <= 12; attempt++)); do
+    if curl -fs --max-time 2 -o /dev/null "$health_url/" &&
+      curl -fs --max-time 2 -o /dev/null "$health_url/config.json"; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
 }
 
 # Fetch and build before stopping the existing service.
@@ -75,7 +82,12 @@ if docker container inspect "$container" >/dev/null 2>&1; then
   docker logs --tail 30 "$container" >&2
   docker rm -f "$container" >/dev/null
 fi
-if [[ -n $previous_image ]] && start_container "$previous_image" "${previous_env[@]}" && check_container; then
-  echo 'The previous image is back online.' >&2
+if [[ -n $previous_image ]]; then
+  if start_container "$previous_image" "${previous_env[@]}" && check_container; then
+    echo 'The previous image is back online.' >&2
+  else
+    echo 'The previous image did not pass its checks.' >&2
+    docker logs --tail 30 "$container" >&2 || true
+  fi
 fi
 exit 1
