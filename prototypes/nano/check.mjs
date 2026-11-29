@@ -177,10 +177,13 @@ test("Form review batches across the real local adapter without contacting Fireb
           const prompt = messages[0].content[0].value;
           const { targets, otherCountryAnswers } = JSON.parse(prompt.split("\n").at(-1));
           assert.deepEqual(otherCountryAnswers, [{ label: "Country of destination", value: "France" }]);
-          assert.ok(!targets.some(target => target.id === "32R"));
           const warnings = targets.some(target => target.id === address.id) ? [{
             id: address.id, evidence: "address in the destination country", message: "Comprueba el país de la dirección.",
           }] : [];
+          // An unsupported warning may appear in the transcript but cannot enter the review results.
+          if (targets.some(target => target.id === "32R")) {
+            warnings.push({ id: "32R", evidence: "Name", message: "Please verify the destination address." });
+          }
           return JSON.stringify({ warnings });
         },
         destroy() {},

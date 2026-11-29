@@ -51,7 +51,7 @@ async function checkReviewStartupAsset() {
   await serve({ method: "GET", url }, response);
   assert.equal(response.status, 200, url);
   assert.equal(response.headers["Content-Type"], "text/javascript");
-  assert.match(response.body.toString(), /export function reviewRequirements/u);
+  assert.match(response.body.toString(), /export function parseFormReview/u);
 }
 const cases = [
   [sample.pdfFile, 13],
@@ -382,9 +382,19 @@ async function checkFormValidationControls() {
     assert.equal(ui["review-nano"].disabled, true);
     assert.equal(ui["review-download"].disabled, false);
     assert.equal(ui["validation-warnings"].children.length, 1);
-    await review.open([validationEntry({ id: "32R", alternativeText: "Name" }, "asdf")]);
-    assert.equal(ui["review-nano"].disabled, true);
-    assert.match(ui["validation-nano-status"].textContent, /instrucción explícita/u);
+    // Applied answers with ordinary field labels still enable review for either provider.
+    const labeled = [
+      validationEntry({ id: "name", alternativeText: "First name" }, "asdf"),
+      validationEntry({ id: "email", alternativeText: "E-Mail Address (Optional)" }, "ffgg"),
+    ];
+    cloudConfigured = true;
+    await review.open(labeled);
+    assert.equal(ui["review-nano"].disabled, false);
+    assert.equal(ui["review-nano"].textContent, "Revisar respuestas con Firebase");
+    availability = "available";
+    await review.open(labeled);
+    assert.equal(ui["review-nano"].disabled, false);
+    assert.equal(ui["review-nano"].textContent, "Revisar respuestas con Nano en este dispositivo");
     review.close();
   } finally {
     if (previousConfirm) globalThis.confirm = previousConfirm;

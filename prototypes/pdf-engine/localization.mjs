@@ -179,7 +179,7 @@ const spanish = {
   "Enter {0} digits for this part of the date.": "Escribe {0} dígitos para esta parte de la fecha.",
   "Check that this calendar date exists.": "Comprueba que esta fecha exista en el calendario.",
   "Preparing Nano on this device…": "Preparando Nano en este dispositivo…",
-  "AI review needs an applied text answer with an explicit instruction in the PDF.": "La revisión con IA requiere una respuesta de texto aplicada y una instrucción explícita en el PDF.",
+  "Apply a text answer in a field with a readable label to review it with AI.": "Aplica una respuesta de texto en un campo con una etiqueta legible para revisarla con IA.",
   "{0} is reviewing answers ({1}/{2})…": "{0} está revisando las respuestas ({1}/{2})…",
   "AI review is unavailable. The PDF rules are still checked.": "La revisión con IA no está disponible. Las reglas del PDF ya se comprobaron.",
   "{0} suggests checking these answers.": "{0} sugiere comprobar estas respuestas.",
