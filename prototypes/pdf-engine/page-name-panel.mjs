@@ -8,9 +8,11 @@ const emptyBounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -
  * @param {function(object,object[]):number} applyNames - Apply validated names to the originating page.
  * @param {function():Promise<object>} loadSdk - Load the Firebase browser SDK.
  * @param {function(object[]):void} showActiveFields - Replace the marks with the current batch's widgets.
+ * @param {function(string,boolean):void} onOrderResult - Announce whether a new order was applied.
  * @returns {object} The page-naming controls.
  */
-export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import("../nano-assistance.mjs"), showActiveFields = () => {}) {
+export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import("../nano-assistance.mjs"),
+  showActiveFields = () => {}, onOrderResult = () => {}) {
   const panel = ui["page-naming"];
   const button = ui["name-page-fields"];
   const orderButton = ui["order-page-fields"];
@@ -110,6 +112,7 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
     const { page, createSnapshot, createOrder } = selected;
     const { targets, apply } = createOrder();
     const isCurrent = () => selected?.page === page;
+    let applied = false;
     /** @param {string} key - Status text. @param {...number} values - Message values. */
     function progress(key, ...values) {
       if (!isCurrent()) return;
@@ -124,13 +127,18 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
         onProgress: fraction => progress("Downloading the model… {0}%", Math.round(fraction * 100)),
         onInference: () => progress("Nano is reading the field order…"),
       });
-      if (isCurrent()) progress(order && apply(order) ? "Field order suggested by Nano on this device."
-        : "Nano could not determine the field order. The visual order remains available.");
+      applied = Boolean(isCurrent() && order && apply(order));
     } catch {
-      progress("Nano could not determine the field order. The visual order remains available.");
+      // Treat a model error as an unavailable suggestion and keep the current order.
     } finally {
-      if (!isCurrent()) notes.delete(page);
       running = undefined;
+      // The toast stays visible even if focusing the first field scrolls the inline status out of view.
+      if (isCurrent()) {
+        const key = applied ? "Nano finished. The suggested field order was applied."
+          : "Nano could not determine the field order. The visual order remains available.";
+        notes.set(page, [key]);
+        onOrderResult(key, applied);
+      } else notes.delete(page);
       refresh();
     }
   }

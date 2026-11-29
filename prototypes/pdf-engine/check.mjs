@@ -326,6 +326,38 @@ function checkPageOrder() {
   assert.equal(parsePageOrder('{"order":["F2","F1","F4"]}', targets), undefined);
 }
 
+/** Announce both outcomes once and ignore a result belonging to a page the user left. */
+async function checkPageOrderNotices() {
+  const ui = controls(["page-naming", "name-page-fields", "order-page-fields", "page-naming-status"]);
+  const button = ui["order-page-fields"];
+  const order = ["F2", "F1"];
+  const requests = [order, undefined, order];
+  const applied = [];
+  const notices = [];
+  const panel = createPageNamePanel(ui, createCopy("es"), () => 0, async () => ({
+    pageNamingAvailability: async () => "available",
+    orderPageFields: async () => requests.shift(),
+  }), undefined, (key, success) => notices.push([key, success]));
+  const context = {
+    page: {}, targets: [], editableCount: 2, createSnapshot: () => undefined,
+    createOrder: () => ({ targets: [], apply: value => Boolean(applied.push(value)) }),
+  };
+  panel.select(context);
+  await setImmediate();
+  for (const success of [true, false]) {
+    button.dispatchEvent(new Event("click"));
+    assert.equal(button.disabled, true);
+    await setImmediate();
+    assert.equal(button.disabled, false);
+    assert.equal(notices.at(-1)[1], success);
+  }
+  button.dispatchEvent(new Event("click"));
+  panel.select({ ...context, page: {} });
+  await setImmediate();
+  assert.deepEqual(applied, [order]);
+  assert.deepEqual(notices.map(([, success]) => success), [true, false]);
+}
+
 /** Keep large batches bounded even where many fields occupy the same area. */
 function checkPageNamingGroups() {
   const widgets = Array.from({ length: 18 }, (_, index) => ({
@@ -978,6 +1010,7 @@ async function check(name, count, translationFont) {
 if (output) await mkdir(output, { recursive: true });
 checkFormRules();
 checkPageOrder();
+await checkPageOrderNotices();
 checkFormReviewEvidence();
 await checkFormValidationControls();
 checkPrintedLabels();

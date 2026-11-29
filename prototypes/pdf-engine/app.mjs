@@ -20,11 +20,12 @@ const ui = Object.fromEntries([...document.querySelectorAll("[id]")].map(node =>
 const copy = createCopy();
 const { t, message } = copy;
 const localizeAria = copy.bind(document);
-const showDownloadToast = mountNanoToasts(ui["nano-toasts"], t);
+const showToast = mountNanoToasts(ui["nano-toasts"], t);
 const requester = createRequesterPanel(ui, undefined, copy, markNanoFields);
 const declaration = createDeclarationPanel(ui, undefined, undefined, copy, markNanoFields);
 const uploadedField = createUploadedFieldPanel(ui, copy, refreshGeneratedGuidance, undefined, markNanoFields);
-const pageNaming = createPageNamePanel(ui, copy, applyPageNames, undefined, group => showNanoFields("page-names", group));
+const pageNaming = createPageNamePanel(ui, copy, applyPageNames, undefined, group => showNanoFields("page-names", group),
+  (key, applied) => showToast(key, applied ? "completed" : "failed", "page-order"));
 const pageOcr = createOcrPanel(ui, copy, applyOcrText, current => recognizePage(current, AnnotationMode.DISABLE), refreshPageNaming);
 const navigation = createFormNavigation(ui, selectLocation, copy, readValidationSources);
 const splitWorkspace = window.matchMedia("(min-width: 700px) and (min-height: 400px)");
@@ -984,7 +985,7 @@ async function downloadPdf() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
     if (ui.status.classList.contains("error")) status("");
-    showDownloadToast("PDF copy ready. Only applied answers are included.");
+    showToast("PDF copy ready. Only applied answers are included.");
   } catch {
     status("Could not save the PDF.", true);
   } finally {

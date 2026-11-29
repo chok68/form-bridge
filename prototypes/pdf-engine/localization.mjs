@@ -68,7 +68,7 @@ const spanish = {
   "OCR and page analysis": "OCR y análisis de la página",
   "Order fields with Nano": "Ordenar campos con Nano",
   "Nano is reading the field order…": "Nano está leyendo el orden de los campos…",
-  "Field order suggested by Nano on this device.": "Orden de campos sugerido por Nano en este dispositivo.",
+  "Nano finished. The suggested field order was applied.": "Nano terminó. Se aplicó el orden sugerido de los campos.",
   "Nano could not determine the field order. The visual order remains available.": "Nano no pudo determinar el orden. Puedes seguir recorriendo los campos por su posición visual.",
   "Regenerate explanation": "Regenerar explicación",
   "Explain with Firebase": "Explicar con Firebase",
