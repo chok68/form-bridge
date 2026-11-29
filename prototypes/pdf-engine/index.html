@@ -223,6 +223,20 @@
       <button class="primary" id="review-download" type="button" data-copy data-copy-aria aria-label="Download PDF copy">Download</button>
     </div>
   </dialog>
+  <dialog class="review-dialog nano-conversation" id="nano-conversation" aria-labelledby="nano-conversation-title">
+    <div class="review-heading">
+      <div>
+        <h2 id="nano-conversation-title" data-copy>Conversation with Gemini Nano</h2>
+        <p class="review-summary" data-copy>Running on this device</p>
+      </div>
+      <button class="close-button" id="nano-conversation-close-icon" type="button"
+        data-copy-aria aria-label="Close Nano conversation">×</button>
+    </div>
+    <div class="nano-transcript" id="nano-transcript"></div>
+    <div class="actions review-actions">
+      <button class="primary" id="nano-conversation-close" type="button" data-copy>Close</button>
+    </div>
+  </dialog>
   <div class="nano-toasts" id="nano-toasts" role="status" aria-live="polite"></div>
   <script type="module" src="/app/{{version}}/viewer/app.mjs"></script>
 </body>

@@ -13,7 +13,7 @@ import { isMC030, mc030Guidance } from "./mc030-fields.mjs";
 import { findIRS1040Labels } from "./irs1040-fields.mjs";
 import { createPageNamePanel, createPageSnapshot, normalizePageBox } from "./page-name-panel.mjs";
 import { createOcrPanel, mergePageText, recognizePage } from "./page-ocr.mjs";
-import { mountNanoToasts } from "../nano/nano-feedback.mjs";
+import { mountNanoConversation, mountNanoToasts } from "../nano/nano-feedback.mjs";
 
 GlobalWorkerOptions.workerSrc = "/pdfjs/build/pdf.worker.mjs";
 const ui = Object.fromEntries([...document.querySelectorAll("[id]")].map(node => [node.id, node]));
@@ -21,6 +21,7 @@ const copy = createCopy();
 const { t, message } = copy;
 const localizeAria = copy.bind(document);
 const showToast = mountNanoToasts(ui["nano-toasts"], t);
+mountNanoConversation(ui, t);
 const requester = createRequesterPanel(ui, undefined, copy, markNanoFields);
 const declaration = createDeclarationPanel(ui, undefined, undefined, copy, markNanoFields);
 const uploadedField = createUploadedFieldPanel(ui, copy, refreshGeneratedGuidance, undefined, markNanoFields);

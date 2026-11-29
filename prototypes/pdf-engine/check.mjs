@@ -10,6 +10,7 @@ import {
 import { guideRoute, textBoxes } from "./guide.mjs";
 import { formatRequester, sample } from "../nano/field-assistance.mjs";
 import { sampleTextEs } from "../nano/declaration-assistance.mjs";
+import { mountNanoConversation, nanoConversationEvent } from "../nano/nano-feedback.mjs";
 import { createDeclarationPanel } from "./declaration-panel.mjs";
 import { findPrintedEvidence, findPrintedLabels, findW9SDateLabels, isVaForm, outsidePrintedSpans, pdfFieldTitle, readableFieldLabel, spanishGuidance } from "./field-guidance.mjs";
 import { readFormContext, verifiedFormSummary } from "./form-context.mjs";
@@ -175,6 +176,54 @@ function controls(ids) {
   return Object.fromEntries(ids.map(id => [
     id, Object.assign(new EventTarget(), { value: "", hidden: true, disabled: true, focus() {}, setAttribute() {} }),
   ]));
+}
+
+/** Keep the modal open through completion and cancellation until either close button is pressed. */
+function checkNanoConversation() {
+  const ui = controls(["nano-conversation", "nano-conversation-close", "nano-conversation-close-icon"]);
+  const dialog = ui["nano-conversation"];
+  Object.assign(dialog, { open: false, showModal() { this.open = true; }, close() { this.open = false; } });
+  /** Create a minimal node for transcript content. */
+  function element() {
+    return { children: [], append(...children) { this.children.push(...children); },
+      replaceChildren() { this.children = []; }, setAttribute() {} };
+  }
+  const transcript = ui["nano-transcript"] = element();
+  const bus = new EventTarget();
+  const originalDocument = globalThis.document;
+  const originalAddEventListener = globalThis.addEventListener;
+  globalThis.document = { createElement: element };
+  globalThis.addEventListener = bus.addEventListener.bind(bus);
+  /** @param {object} detail - A model event for one exchange. */
+  function send(detail) {
+    bus.dispatchEvent(new CustomEvent(nanoConversationEvent, { detail }));
+  }
+  try {
+    mountNanoConversation(ui, createCopy("es").t);
+    const operation = {};
+    const prompt = [{ text: "<b>Literal prompt</b>" }, { inlineData: { mimeType: "image/png", data: "AA==" } }];
+    send({ id: 1, operation, phase: "started", prompt });
+    const [request, response] = transcript.children[0].children;
+    assert.equal(request.children[1].textContent, "<b>Literal prompt</b>");
+    assert.equal(request.children[2].src, "data:image/png;base64,AA==");
+    send({ id: 1, operation, phase: "completed", response: "Actual response" });
+    assert.equal(response.children[1].textContent, "Actual response");
+    assert.equal(dialog.dispatchEvent(new Event("cancel", { cancelable: true })), false);
+    assert.equal(dialog.open, true);
+    ui["nano-conversation-close"].dispatchEvent(new Event("click"));
+    send({ id: 2, operation, phase: "started", prompt });
+    assert.equal(dialog.open, false);
+    assert.equal(transcript.children.length, 0);
+    send({ id: 3, operation: {}, phase: "started", prompt });
+    assert.equal(dialog.open, true);
+    ui["nano-conversation-close-icon"].dispatchEvent(new Event("click"));
+    assert.equal(dialog.open, false);
+  } finally {
+    if (originalDocument) globalThis.document = originalDocument;
+    else delete globalThis.document;
+    if (originalAddEventListener) globalThis.addEventListener = originalAddEventListener;
+    else delete globalThis.addEventListener;
+  }
 }
 
 /** Exercise the dialog's warnings, navigation, local model, and cancellation without a live model. */
@@ -1009,6 +1058,7 @@ async function check(name, count, translationFont) {
 
 if (output) await mkdir(output, { recursive: true });
 checkFormRules();
+checkNanoConversation();
 checkPageOrder();
 await checkPageOrderNotices();
 checkFormReviewEvidence();

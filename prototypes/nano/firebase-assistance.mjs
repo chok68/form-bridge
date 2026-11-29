@@ -6,7 +6,7 @@ import {
 } from "./field-assistance.mjs";
 import { addressSchema, buildAddressPrompt, parseAddressSuggestion } from "./address-assistance.mjs";
 import { buildPageNamingPrompt, buildPageOrderPrompt, pageNameSchema, pageOrderSchema, parsePageNames, parsePageOrder } from "./page-naming.mjs";
-import { nanoActivityEvent } from "./nano-feedback.mjs";
+import { nanoActivityEvent, nanoConversationEvent } from "./nano-feedback.mjs";
 import { buildFormReviewPrompt, formReviewBatches, formReviewSchema, parseFormReview } from "./form-review.mjs";
 import {
   buildDeclarationPrompt, buildSpanishReviewPrompt, declarationSchema, parseDeclarationTranslation, spanishReviewSchema,
@@ -278,6 +278,7 @@ function requestFocusedLabel(schema, options, events, run) {
  */
 export async function namePageFields(batches, snapshot, events) {
   const model = createLocalModel(pageNameSchema, pageLanguageOptions);
+  const operation = {};
   // Initialize from the click before rendering an image or awaiting other work.
   await model.initializeDeviceModel(events.onProgress);
   for (let index = 0; index < batches.length && events.isCurrent(); index++) {
@@ -291,7 +292,7 @@ export async function namePageFields(batches, snapshot, events) {
       const { response } = await generateWithActivity(model, [
         { text: buildPageNamingPrompt(targets) },
         { inlineData: { mimeType: "image/png", data } },
-      ], "page-names", detail => events.onNanoActivity?.(detail, batch));
+      ], "page-names", detail => events.onNanoActivity?.(detail, batch), operation);
       if (events.isCurrent()) events.onNames(parsePageNames(response.text(), targets));
     }, false);
   }
@@ -375,13 +376,15 @@ export async function reviewFormOnDevice(fields, { language, signal, onProgress 
   }).slice(0, 6);
   const model = createLocalModel(formReviewSchema, { ...languageOptions, signal });
   const findings = [];
+  const operation = {};
   await model.initializeDeviceModel();
 
   // A fresh Firebase session per batch keeps the context within Nano's limits.
   for (const [index, batch] of batches.entries()) {
     signal.throwIfAborted();
     onProgress(index + 1, batches.length);
-    const { response } = await model.generateContent(buildFormReviewPrompt(batch, countries, language));
+    const { response } = await generateWithActivity(model, buildFormReviewPrompt(batch, countries, language),
+      undefined, undefined, operation);
     findings.push(...parseFormReview(response.text(), batch));
   }
   return findings;
@@ -437,15 +440,16 @@ function requestOnDevice(prompt, schema, events, action) {
 }
 
 /**
- * Emit activity only when generation uses Nano. Hybrid completion reports the actual source.
+ * Publish the exact local exchange and keep activity notifications separate from its contents.
  * @param {import("firebase/ai").GenerativeModel} model - The configured model instance.
  * @param {string|object[]} prompt - Text or image parts for Firebase AI Logic.
  * @param {string|undefined} action - A known Nano operation, when applicable.
  * @param {function(object):void|undefined} onActivity - Marks fields in the originating UI.
+ * @param {object} operation - Shared identity for requests issued in one batch operation.
  * @returns {Promise<object>} The SDK inference result.
  */
-async function generateWithActivity(model, prompt, action, onActivity) {
-  const local = action && modelModes.get(model) === InferenceMode.ONLY_ON_DEVICE;
+async function generateWithActivity(model, prompt, action, onActivity, operation = {}) {
+  const local = modelModes.get(model) === InferenceMode.ONLY_ON_DEVICE;
   const id = ++nextNanoRequest;
 
   /**
@@ -453,17 +457,37 @@ async function generateWithActivity(model, prompt, action, onActivity) {
    * @param {string} phase - The current inference stage.
    */
   function emit(phase) {
+    if (!action) return;
     const detail = { id, action, phase };
     onActivity?.(detail);
     globalThis.dispatchEvent?.(new CustomEvent(nanoActivityEvent, { detail }));
   }
-  if (local) emit("started");
+
+  /** @param {string} phase - Exchange stage. @param {object} content - Prompt parts or response text. */
+  function publish(phase, content = {}) {
+    globalThis.dispatchEvent?.(new CustomEvent(nanoConversationEvent, { detail: { id, operation, phase, ...content } }));
+  }
+  const parts = typeof prompt === "string" ? [{ text: prompt }] : prompt;
+  if (local) {
+    publish("started", { prompt: parts });
+    emit("started");
+  }
   try {
     const result = await model.generateContent(prompt);
-    if (local || (action && result.response.inferenceSource === InferenceSource.ON_DEVICE)) emit("completed");
+    if (local || result.response.inferenceSource === InferenceSource.ON_DEVICE) {
+      // For hybrid requests, only show the prompt after Firebase confirms that Nano answered.
+      if (!local) publish("started", { prompt: parts });
+      let response;
+      try { response = result.response.text(); } catch { /* The SDK can return a response with no text. */ }
+      publish("completed", { response });
+      emit("completed");
+    }
     return result;
   } catch (error) {
-    if (local) emit("failed");
+    if (local) {
+      publish("failed");
+      emit("failed");
+    }
     throw error;
   }
 }

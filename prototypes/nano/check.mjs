@@ -40,6 +40,7 @@ test("Firebase requests a structured local answer without making an HTTP request
   let promptCalls = 0;
   let fail = false;
   const activity = [];
+  const conversation = [];
   // Supply a test double only for the browser Prompt API. Keep the Firebase SDK real.
   const create = t.mock.fn(async () => ({
     async prompt(messages, options) {
@@ -84,6 +85,10 @@ test("Firebase requests a structured local answer without making an HTTP request
   globalThis.LanguageModel = chrome;
   globalThis.window = { LanguageModel: chrome };
   globalThis.dispatchEvent = event => {
+    if (event.type === "form-bridge:nano-conversation") {
+      conversation.push(event.detail);
+      return;
+    }
     assert.equal(event.type, "form-bridge:nano-activity");
     assert.deepEqual(Object.keys(event.detail), ["id", "action", "phase"]);
     activity.push(event.detail);
@@ -126,10 +131,15 @@ test("Firebase requests a structured local answer without making an HTTP request
     ["explain", "explain", "address", "translate", "review", "explain"]);
   assert.deepEqual(activity.filter(event => event.phase === "started").map(event => event.id),
     activity.filter(event => event.phase === "completed").map(event => event.id));
+  const exchange = conversation.filter(event => event.id === activity.find(event => event.action === "translate").id);
+  assert.deepEqual(exchange.map(event => event.phase), ["started", "completed"]);
+  assert.ok(exchange[0].prompt[0].text.includes(JSON.stringify({ text: sampleTextEs })));
+  assert.deepEqual(JSON.parse(exchange[1].response), { translationEn: translationWithWord });
   fail = true;
   await assert.rejects(library.translateDeclaration(sampleTextEs, events));
   assert.deepEqual(activity.slice(-2).map(event => [event.action, event.phase]),
     [["translate", "started"], ["translate", "failed"]]);
+  assert.deepEqual(conversation.slice(-2).map(event => event.phase), ["started", "failed"]);
 });
 
 test("Form review batches across the real local adapter without contacting Firebase", async t => {
@@ -322,7 +332,7 @@ test("Cloud translations and explanations require App Check before inference", a
     self: globalThis,
     window: globalThis,
     location: { hostname: "127.0.0.1" },
-    dispatchEvent: () => assert.fail("Cloud inference must not show a Nano toast."),
+    dispatchEvent: () => assert.fail("Cloud inference must not publish Nano activity or a transcript."),
   };
   Object.assign(globalThis, globals);
   t.after(() => {

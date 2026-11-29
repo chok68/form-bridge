@@ -1,4 +1,5 @@
 export const nanoActivityEvent = "form-bridge:nano-activity";
+export const nanoConversationEvent = "form-bridge:nano-conversation";
 
 const messages = {
   explain: ["Nano is explaining the field.", "Nano explained the field.", "Nano could not explain the field."],
@@ -78,4 +79,86 @@ export function mountNanoToasts(container, translate = text => text) {
 
   globalThis.addEventListener?.(nanoActivityEvent, show);
   return (message, phase = "completed", action = "download") => display(Symbol(), message, phase, action);
+}
+
+/**
+ * Show the current local exchange until the viewer explicitly dismisses it.
+ * @param {Record<string,HTMLElement>} ui - The dialog, transcript, and close controls.
+ * @param {function(string):string} translate - The current interface translation function.
+ */
+export function mountNanoConversation(ui, translate) {
+  const dialog = ui["nano-conversation"];
+  const transcript = ui["nano-transcript"];
+  const responses = new Map();
+  const visibleOperations = new Set();
+  const dismissed = new WeakSet();
+
+  /** @param {string} title - A heading for one side of the exchange. */
+  function column(title) {
+    const section = document.createElement("section");
+    const heading = document.createElement("h3");
+    heading.textContent = translate(title);
+    section.append(heading);
+    return section;
+  }
+
+  /** @param {string} text - The literal prompt or response from the SDK. */
+  function textBlock(text) {
+    const pre = document.createElement("pre");
+    pre.textContent = text;
+    return pre;
+  }
+
+  /** @param {CustomEvent} event - The request, response, or failure from the local model. */
+  function showExchange({ detail }) {
+    const { id, operation, phase } = detail;
+    if (dismissed.has(operation)) return;
+    if (phase !== "started") {
+      const response = responses.get(id);
+      if (!response) return;
+      response.textContent = phase === "completed" ? detail.response || translate("Nano returned no text.")
+        : translate("Nano could not complete this request.");
+      responses.delete(id);
+      return;
+    }
+
+    // Render the app's prompt as text and display only images produced by the local PDF renderer.
+    const exchange = document.createElement("article");
+    exchange.className = "nano-exchange";
+    const request = column("Form Bridge to Nano");
+    const reply = column("Nano to Form Bridge");
+    for (const part of detail.prompt) {
+      if (typeof part.text === "string") request.append(textBlock(part.text));
+      else if (part.inlineData?.mimeType === "image/png") {
+        const image = document.createElement("img");
+        image.src = "data:image/png;base64," + part.inlineData.data;
+        image.alt = translate("PDF crop sent to Nano");
+        request.append(image);
+      }
+    }
+    const response = textBlock(translate("Waiting for Nano…"));
+    response.setAttribute("role", "status");
+    reply.append(response);
+    exchange.append(request, reply);
+    transcript.append(exchange);
+    responses.set(id, response);
+    visibleOperations.add(operation);
+    if (!dialog.open) dialog.showModal();
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+
+  /** Clear the transcript and suppress any remaining batches from the dismissed operation. */
+  function close() {
+    for (const operation of visibleOperations) dismissed.add(operation);
+    visibleOperations.clear();
+    responses.clear();
+    transcript.replaceChildren();
+    dialog.close();
+  }
+
+  // Native dialogs expose a cancel event for Escape and platform back navigation.
+  dialog.addEventListener("cancel", event => event.preventDefault());
+  ui["nano-conversation-close"].addEventListener("click", close);
+  ui["nano-conversation-close-icon"].addEventListener("click", close);
+  globalThis.addEventListener(nanoConversationEvent, showExchange);
 }
