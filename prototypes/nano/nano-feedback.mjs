@@ -82,13 +82,15 @@ export function mountNanoToasts(container, translate = text => text) {
 }
 
 /**
- * Show the current local exchange until the viewer explicitly dismisses it.
+ * Show the inference source and keep its exchange open until explicitly dismissed.
  * @param {Record<string,HTMLElement>} ui - The dialog, transcript, and close controls.
  * @param {function(string):string} translate - The current interface translation function.
  */
 export function mountNanoConversation(ui, translate) {
   const dialog = ui["nano-conversation"];
   const transcript = ui["nano-transcript"];
+  const source = ui["inference-source"];
+  const sourceLabel = ui["inference-source-label"];
   const responses = new Map();
   const visibleOperations = new Set();
   const dismissed = new WeakSet();
@@ -109,9 +111,15 @@ export function mountNanoConversation(ui, translate) {
     return pre;
   }
 
-  /** @param {CustomEvent} event - The request, response, or failure from the local model. */
+  /** @param {CustomEvent} event - The request, response, or failure from the model. */
   function showExchange({ detail }) {
-    const { id, operation, phase } = detail;
+    const { id, operation, phase, provider } = detail;
+    const cloud = provider === "firebase";
+    if (phase === "started") {
+      source.hidden = false;
+      source.dataset.provider = cloud ? "firebase" : "nano";
+      sourceLabel.textContent = translate(cloud ? "Firebase AI Logic · Cloud" : "Gemini Nano · On device");
+    }
     if (dismissed.has(operation)) return;
     if (phase !== "started") {
       const response = responses.get(id);
@@ -124,27 +132,29 @@ export function mountNanoConversation(ui, translate) {
         response.textContent += detail.response;
         return;
       }
-      response.textContent = phase === "completed" ? detail.response || translate("Nano returned no text.")
-        : translate("Nano could not complete this request.");
+      response.textContent = phase === "completed" ? detail.response || translate("The model returned no text.")
+        : translate("The model could not complete this request.");
       responses.delete(id);
       return;
     }
 
-    // Render the app's prompt as text and display only images produced by the local PDF renderer.
+    // Display literal request content and identify the provider for each exchange.
+    ui["nano-conversation-title"].textContent = translate(cloud ? "Conversation with Firebase AI Logic" : "Conversation with Gemini Nano");
+    ui["inference-location"].textContent = translate(cloud ? "Cloud · App Check verified" : "Running on this device");
     const exchange = document.createElement("article");
     exchange.className = "nano-exchange";
-    const request = column("Form Bridge to Nano");
-    const reply = column("Nano to Form Bridge");
+    const request = column(cloud ? "Form Bridge to Firebase" : "Form Bridge to Nano");
+    const reply = column(cloud ? "Firebase to Form Bridge" : "Nano to Form Bridge");
     for (const part of detail.prompt) {
       if (typeof part.text === "string") request.append(textBlock(part.text));
       else if (part.inlineData?.mimeType === "image/png") {
         const image = document.createElement("img");
         image.src = "data:image/png;base64," + part.inlineData.data;
-        image.alt = translate("PDF crop sent to Nano");
+        image.alt = translate("PDF crop sent to the model");
         request.append(image);
       }
     }
-    const response = textBlock(translate("Waiting for Nano…"));
+    const response = textBlock(translate(cloud ? "Waiting for Firebase…" : "Waiting for Nano…"));
     response.setAttribute("role", "status");
     reply.append(response);
     exchange.append(request, reply);

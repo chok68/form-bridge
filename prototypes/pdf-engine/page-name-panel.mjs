@@ -1,18 +1,21 @@
+import { loadCloudConfig } from "./declaration-panel.mjs";
+
 const missingTitleThreshold = 3;
 const emptyBounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
 
 /**
- * Offer local image analysis for field names and reading order on the current page.
+ * Offer local page analysis and consent-based cloud ordering when local vision is unavailable.
  * @param {Record<string,HTMLElement>} ui - Viewer elements indexed by ID.
  * @param {object} copy - Localized viewer messages.
  * @param {function(object,object[]):number} applyNames - Apply validated names to the originating page.
  * @param {function():Promise<object>} loadSdk - Load the Firebase browser SDK.
  * @param {function(object[]):void} showActiveFields - Replace the marks with the current batch's widgets.
  * @param {function(string,boolean):void} onOrderResult - Announce whether a new order was applied.
+ * @param {function():Promise<object>} loadConfig - Public Firebase settings for the viewer.
  * @returns {object} The page-naming controls.
  */
 export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import("../nano-assistance.mjs"),
-  showActiveFields = () => {}, onOrderResult = () => {}) {
+  showActiveFields = () => {}, onOrderResult = () => {}, loadConfig = loadCloudConfig) {
   const panel = ui["page-naming"];
   const button = ui["name-page-fields"];
   const orderButton = ui["order-page-fields"];
@@ -24,6 +27,7 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
   let sdk;
   let preparation;
   let ready;
+  let cloudConfig;
 
   /** Keep controls and progress tied to the selected page. */
   function refresh() {
@@ -31,14 +35,17 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
     const note = selected && notes.get(selected.page);
     const enough = count >= missingTitleThreshold;
     const canOrder = (selected?.editableCount ?? 0) > 1;
+    const useCloud = !ready && Boolean(cloudConfig);
     panel.hidden = !selected;
     button.hidden = false;
     orderButton.hidden = !canOrder;
-    orderButton.disabled = !canOrder || ready !== true || Boolean(running) || Boolean(selected?.locked);
+    message(orderButton, useCloud ? "Order fields with Firebase" : "Order fields with Nano");
+    orderButton.disabled = !canOrder || (!ready && !useCloud) || Boolean(running) || Boolean(selected?.locked);
     button.disabled = !enough || ready !== true || Boolean(running) || Boolean(selected?.locked) || Boolean(selected?.waitingForOcr);
     if (panel.hidden) return;
     if (note) message(status, ...note);
     else if (selected.unavailable) message(status, selected.unavailable);
+    else if (canOrder && useCloud) message(status, "Firebase can suggest a field order with your approval.");
     else if (canOrder && ready === undefined) message(status, "Checking on-device image support…");
     else if (canOrder && !ready) message(status, "Page naming needs a local Chrome model that accepts images.");
     else if (!count) message(status, "This page has no editable fields waiting for a name.");
@@ -53,7 +60,11 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
   async function prepare() {
     try {
       sdk = await loadSdk();
-      ready = ["available", "downloadable", "downloading"].includes(await sdk.pageNamingAvailability());
+      const [availability, config] = await Promise.all([
+        sdk.pageNamingAvailability().catch(() => "unavailable"), loadConfig().catch(() => ({})),
+      ]);
+      ready = ["available", "downloadable", "downloading"].includes(availability);
+      if (sdk.hasCloudConfig?.(config)) cloudConfig = config;
     } catch {
       ready = false;
     }
@@ -109,6 +120,8 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
   /** Analyze all editable widgets on the page in one marked image. */
   async function orderPage() {
     if (orderButton.disabled) return;
+    const useCloud = !ready;
+    if (useCloud && !globalThis.confirm(copy.t("Send an image of this PDF page and the field positions to Firebase for ordering? The image can include information printed on the page."))) return;
     const { page, createSnapshot, createOrder } = selected;
     const { targets, apply } = createOrder();
     const isCurrent = () => selected?.page === page;
@@ -120,13 +133,16 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
       refresh();
     }
     running = page;
-    progress("Preparing the on-device model…");
+    progress(useCloud ? "Preparing the Firebase request…" : "Preparing the on-device model…");
     try {
-      const order = await sdk.orderPageFields(targets, createSnapshot(), {
+      const events = {
         isCurrent,
         onProgress: fraction => progress("Downloading the model… {0}%", Math.round(fraction * 100)),
-        onInference: () => progress("Nano is reading the field order…"),
-      });
+        onInference: () => progress(useCloud ? "Firebase is reading the field order…" : "Nano is reading the field order…"),
+      };
+      const order = await (useCloud
+        ? sdk.orderPageFieldsWithFirebase(targets, createSnapshot(), cloudConfig, events)
+        : sdk.orderPageFields(targets, createSnapshot(), events));
       applied = Boolean(isCurrent() && order && apply(order));
     } catch {
       // Treat a model error as an unavailable suggestion and keep the current order.
@@ -134,8 +150,11 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
       running = undefined;
       // The toast stays visible even if focusing the first field scrolls the inline status out of view.
       if (isCurrent()) {
-        const key = applied ? "Nano finished. The suggested field order was applied."
-          : "Nano could not determine the field order. The visual order remains available.";
+        const key = useCloud
+          ? applied ? "Firebase finished. The suggested field order was applied."
+            : "Firebase could not determine the field order. The visual order remains available."
+          : applied ? "Nano finished. The suggested field order was applied."
+            : "Nano could not determine the field order. The visual order remains available.";
         notes.set(page, [key]);
         onOrderResult(key, applied);
       } else notes.delete(page);

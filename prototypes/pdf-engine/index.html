@@ -17,6 +17,15 @@
         </svg>
         Form Bridge <small>v{{version}}</small>
       </h1>
+      <div class="inference-source" id="inference-source" role="status" hidden>
+        <svg class="source-device" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/>
+        </svg>
+        <svg class="source-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M6.5 18a4.5 4.5 0 0 1-.7-8.95 6 6 0 0 1 11.7 1.17A3.9 3.9 0 1 1 18.4 18z"/>
+        </svg>
+        <span id="inference-source-label"></span>
+      </div>
       <div class="top-controls">
         <select id="language" data-copy-aria aria-label="Interface language">
           <option value="es" lang="es">Español</option>
@@ -226,11 +235,11 @@
   <dialog class="review-dialog nano-conversation" id="nano-conversation" aria-labelledby="nano-conversation-title">
     <div class="review-heading">
       <div>
-        <h2 id="nano-conversation-title" data-copy>Conversation with Gemini Nano</h2>
-        <p class="review-summary" data-copy>Running on this device</p>
+        <h2 id="nano-conversation-title"></h2>
+        <p class="review-summary" id="inference-location"></p>
       </div>
       <button class="close-button" id="nano-conversation-close-icon" type="button"
-        data-copy-aria aria-label="Close Nano conversation">×</button>
+        data-copy-aria aria-label="Close model conversation">×</button>
     </div>
     <div class="nano-transcript" id="nano-transcript"></div>
     <div class="actions review-actions">

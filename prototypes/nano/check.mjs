@@ -344,11 +344,17 @@ test("Cloud translations and explanations require App Check before inference", a
     enableAppCheckDebug: true,
   };
   const simulatedToken = "test-issued-app-check-token";
+  const conversation = [];
   const globals = {
     self: globalThis,
     window: globalThis,
     location: { hostname: "127.0.0.1" },
-    dispatchEvent: () => assert.fail("Cloud inference must not publish Nano activity or a transcript."),
+    dispatchEvent: event => {
+      assert.equal(event.type, "form-bridge:nano-conversation");
+      assert.equal(event.detail.provider, "firebase");
+      assert.ok(!JSON.stringify(event.detail).includes(simulatedToken));
+      conversation.push(event.detail);
+    },
   };
   Object.assign(globalThis, globals);
   t.after(() => {
@@ -379,6 +385,10 @@ test("Cloud translations and explanations require App Check before inference", a
     assert.match(url.pathname, /:generateContent$/);
     assert.equal(new Headers(options.headers).get("X-Firebase-AppCheck"), simulatedToken);
     const body = JSON.parse(options.body);
+    if (body.generationConfig.responseJsonSchema.required[0] === "order") {
+      assert.equal(body.contents[0].parts[1].inlineData.mimeType, "image/png");
+      return Response.json({ candidates: [{ content: { role: "model", parts: [{ text: '{"order":["F2","F1"]}' }] } }] });
+    }
     if (body.generationConfig.responseJsonSchema.required[0] === "understood") {
       assert.ok(body.contents[0].parts[0].text.endsWith(JSON.stringify({ label: "City" })));
       assert.ok(!options.body.includes("Ana López"));
@@ -399,6 +409,7 @@ test("Cloud translations and explanations require App Check before inference", a
   const events = { onInference() {} };
   await assert.rejects(library.translateWithFirebase(sampleTextEs, config, events), /App Check could not verify/);
   assert.equal(inferences, 0);
+  assert.equal(conversation.length, 0);
   exchangeAllowed = true;
   for (let i = 0; i < 2; i++) {
     const result = await library.translateWithFirebase(sampleTextEs, config, events);
@@ -410,8 +421,12 @@ test("Cloud translations and explanations require App Check before inference", a
   assert.equal(reading.source, "Cloud");
   assert.deepEqual(await library.explainFieldLabelWithFirebase("City", config, events),
     ["Ciudad", "Escribe el nombre de la ciudad."]);
+  const targets = [{ id: "F1" }, { id: "F2" }];
+  assert.deepEqual(await library.orderPageFieldsWithFirebase(targets, async fields => ({ data: "AA==", targets: fields }),
+    config, { ...events, isCurrent: () => true }), ["F2", "F1"]);
   assert.equal(exchanges, 2);
-  assert.equal(inferences, 4);
+  assert.equal(inferences, 5);
+  assert.equal(conversation.filter(event => event.phase === "completed").length, 5);
 });
 
 test("Unavailable browser models and incomplete responses are detected", async () => {

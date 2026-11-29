@@ -189,6 +189,9 @@ function checkNanoConversation() {
       replaceChildren() { this.children = []; }, setAttribute() {} };
   }
   const transcript = ui["nano-transcript"] = element();
+  for (const id of ["inference-source", "inference-source-label", "nano-conversation-title", "inference-location"]) {
+    ui[id] = element();
+  }
   const bus = new EventTarget();
   const originalDocument = globalThis.document;
   const originalAddEventListener = globalThis.addEventListener;
@@ -203,6 +206,7 @@ function checkNanoConversation() {
     const operation = {};
     const prompt = [{ text: "<b>Literal prompt</b>" }, { inlineData: { mimeType: "image/png", data: "AA==" } }];
     send({ id: 1, operation, phase: "started", prompt });
+    assert.equal(ui["inference-source"].dataset.provider, "nano");
     const [request, response] = transcript.children[0].children;
     assert.equal(request.children[1].textContent, "<b>Literal prompt</b>");
     assert.equal(request.children[2].src, "data:image/png;base64,AA==");
@@ -216,8 +220,11 @@ function checkNanoConversation() {
     send({ id: 2, operation, phase: "started", prompt });
     assert.equal(dialog.open, false);
     assert.equal(transcript.children.length, 0);
-    send({ id: 3, operation: {}, phase: "started", prompt });
+    send({ id: 3, operation: {}, phase: "started", provider: "firebase", prompt });
     assert.equal(dialog.open, true);
+    assert.equal(ui["inference-source"].dataset.provider, "firebase");
+    assert.match(ui["inference-location"].textContent, /App Check verificado/u);
+    assert.equal(transcript.children[0].children[1].children[0].textContent, "Firebase → Form Bridge");
     ui["nano-conversation-close-icon"].dispatchEvent(new Event("click"));
     assert.equal(dialog.open, false);
   } finally {
@@ -337,7 +344,7 @@ async function checkPageNamingControls() {
       assert.deepEqual(marked, [targets[2].field]);
       throw new Error("The second batch failed");
     },
-  }), group => { marked = group; });
+  }), group => { marked = group; }, undefined, async () => ({}));
   const createSnapshot = () => async () => "png";
   panel.select({ page: first, targets: targets.slice(0, 2), createSnapshot });
   assert.equal(ui["page-naming"].hidden, false);
@@ -388,7 +395,7 @@ async function checkPageOrderNotices() {
   const panel = createPageNamePanel(ui, createCopy("es"), () => 0, async () => ({
     pageNamingAvailability: async () => "available",
     orderPageFields: async () => requests.shift(),
-  }), undefined, (key, success) => notices.push([key, success]));
+  }), undefined, (key, success) => notices.push([key, success]), async () => ({}));
   const context = {
     page: {}, targets: [], editableCount: 2, createSnapshot: () => undefined,
     createOrder: () => ({ targets: [], apply: value => Boolean(applied.push(value)) }),
@@ -407,6 +414,46 @@ async function checkPageOrderNotices() {
   await setImmediate();
   assert.deepEqual(applied, [order]);
   assert.deepEqual(notices.map(([, success]) => success), [true, false]);
+}
+
+/** Cloud ordering is offered without local vision and sends nothing when declined. */
+async function checkCloudOrderConsent() {
+  const ui = controls(["page-naming", "name-page-fields", "order-page-fields", "page-naming-status"]);
+  const config = {};
+  const targets = [{ id: "F1" }, { id: "F2" }];
+  const order = ["F2", "F1"];
+  const requests = [];
+  const panel = createPageNamePanel(ui, createCopy("en"), () => 0, async () => ({
+    pageNamingAvailability: async () => "unavailable",
+    hasCloudConfig: settings => settings === config,
+    async orderPageFieldsWithFirebase(fields, snapshot, settings, events) {
+      requests.push({ fields, settings });
+      assert.equal(events.isCurrent(), true);
+      return order;
+    },
+  }), undefined, undefined, async () => config);
+  panel.select({ page: {}, targets: [], editableCount: 2, createSnapshot: () => undefined,
+    createOrder: () => ({ targets, apply: value => value === order }) });
+  await setImmediate();
+  const button = ui["order-page-fields"];
+  assert.equal(button.textContent, "Order fields with Firebase");
+  assert.equal(button.disabled, false);
+
+  // Simulate both consent outcomes before any SDK request is allowed.
+  const originalConfirm = globalThis.confirm;
+  try {
+    globalThis.confirm = () => false;
+    button.dispatchEvent(new Event("click"));
+    assert.equal(requests.length, 0);
+    globalThis.confirm = () => true;
+    button.dispatchEvent(new Event("click"));
+    await setImmediate();
+    assert.deepEqual(requests, [{ fields: targets, settings: config }]);
+    assert.match(ui["page-naming-status"].textContent, /Firebase finished/u);
+  } finally {
+    if (originalConfirm) globalThis.confirm = originalConfirm;
+    else delete globalThis.confirm;
+  }
 }
 
 /** Keep large batches bounded even where many fields occupy the same area. */
@@ -1063,6 +1110,7 @@ checkFormRules();
 checkNanoConversation();
 checkPageOrder();
 await checkPageOrderNotices();
+await checkCloudOrderConsent();
 checkFormReviewEvidence();
 await checkFormValidationControls();
 checkPrintedLabels();

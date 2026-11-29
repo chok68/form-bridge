@@ -325,6 +325,23 @@ export function orderPageFields(fields, snapshot, events) {
 }
 
 /**
+ * Order an approved PDF image through Firebase after App Check verification.
+ * @param {object[]} fields - Existing widget IDs and positions.
+ * @param {function(object[]):Promise<object>} snapshot - Render the marked crop without editable annotations.
+ * @param {object} config - Firebase web settings.
+ * @param {object} events - Progress and page cancellation callbacks.
+ * @returns {Promise<string[]|undefined>} A complete order for the current page.
+ */
+export async function orderPageFieldsWithFirebase(fields, snapshot, config, events) {
+  const { data, targets } = await snapshot(fields);
+  if (!events.isCurrent()) return undefined;
+  const result = await requestInCloud([
+    { text: buildPageOrderPrompt(targets) }, { inlineData: { mimeType: "image/png", data } },
+  ], pageOrderSchema, config, events, events.isCurrent);
+  return result && events.isCurrent() ? parsePageOrder(result.text, targets) : undefined;
+}
+
+/**
  * Request an address suggestion on the device.
  * @param {string} address - The address to review.
  * @param {object} events - Progress and inference callbacks.
@@ -419,9 +436,10 @@ export async function reviewDraftWithFirebase(draft, config, events) {
  * @param {object} schema - Required structure of the result.
  * @param {object} config - Public Firebase and reCAPTCHA settings.
  * @param {object} events - Progress and inference callbacks.
- * @returns {Promise<object>} Raw model text and timing details.
+ * @param {function():boolean} [canSend] - Recheck consent context before sending the prepared request.
+ * @returns {Promise<object|undefined>} Raw model text and timing details, or undefined after cancellation.
  */
-async function requestInCloud(prompt, schema, config, events) {
+async function requestInCloud(prompt, schema, config, events, canSend) {
   const start = performance.now();
   const { app, appCheck } = cloudClient(config);
   try {
@@ -431,6 +449,7 @@ async function requestInCloud(prompt, schema, config, events) {
   } catch (error) {
     throw new Error("App Check could not verify this browser. Check the Firebase configuration.", { cause: error });
   }
+  if (canSend?.() === false) return undefined;
   const model = createModel(app, InferenceMode.ONLY_IN_CLOUD, schema, config.cloudModel);
   const setup = performance.now() - start;
   const result = await request(model, prompt, events);
@@ -451,7 +470,7 @@ function requestOnDevice(prompt, schema, events, action) {
 }
 
 /**
- * Publish the exact local exchange and keep activity notifications separate from its contents.
+ * Publish the exact inference exchange and keep activity notifications separate from its contents.
  * @param {import("firebase/ai").GenerativeModel} model - The configured model instance.
  * @param {string|object[]} prompt - Text or image parts for Firebase AI Logic.
  * @param {string|undefined} action - A known Nano operation, when applicable.
@@ -461,7 +480,9 @@ function requestOnDevice(prompt, schema, events, action) {
  * @returns {Promise<object>} The SDK inference result.
  */
 async function generateWithActivity(model, prompt, action, onActivity, operation = {}, timingLabel) {
-  const local = modelModes.get(model) === InferenceMode.ONLY_ON_DEVICE;
+  const mode = modelModes.get(model);
+  const local = mode === InferenceMode.ONLY_ON_DEVICE;
+  const provider = local ? "nano" : mode === InferenceMode.ONLY_IN_CLOUD ? "firebase" : undefined;
   const id = ++nextNanoRequest;
 
   /**
@@ -477,12 +498,14 @@ async function generateWithActivity(model, prompt, action, onActivity, operation
 
   /** @param {string} phase - Exchange stage. @param {object} content - Prompt parts or response text. */
   function publish(phase, content = {}) {
-    globalThis.dispatchEvent?.(new CustomEvent(nanoConversationEvent, { detail: { id, operation, phase, ...content } }));
+    globalThis.dispatchEvent?.(new CustomEvent(nanoConversationEvent, {
+      detail: { id, operation, phase, provider: provider ?? "nano", ...content },
+    }));
   }
   const parts = typeof prompt === "string" ? [{ text: prompt }] : prompt;
-  if (local) {
+  if (provider) {
     publish("started", { prompt: parts });
-    emit("started");
+    if (local) emit("started");
   }
   try {
     const inferenceStart = performance.now();
@@ -506,20 +529,18 @@ async function generateWithActivity(model, prompt, action, onActivity, operation
       result = { response: finalResponse };
     } else result = await model.generateContent(prompt);
     if (timingLabel) performance.measure(`${timingLabel}: SDK response`, { start: inferenceStart });
-    if (local || result.response.inferenceSource === InferenceSource.ON_DEVICE) {
+    if (provider || result.response.inferenceSource === InferenceSource.ON_DEVICE) {
       // For hybrid requests, only show the prompt after Firebase confirms that Nano answered.
-      if (!local) publish("started", { prompt: parts });
+      if (!provider) publish("started", { prompt: parts });
       let response;
       try { response = result.response.text(); } catch { /* The SDK can return a response with no text. */ }
       publish("completed", { response });
-      emit("completed");
+      if (provider !== "firebase") emit("completed");
     }
     return result;
   } catch (error) {
-    if (local) {
-      publish("failed");
-      emit("failed");
-    }
+    if (provider) publish("failed");
+    if (local) emit("failed");
     throw error;
   }
 }
