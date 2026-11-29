@@ -116,6 +116,27 @@ function checkFormReviewEvidence() {
   const large = Array.from({ length: 25 }, (_, index) => ({ ...target, id: String(index) }));
   assert.deepEqual(formReviewBatches(large).flat(), large);
   assert.ok(formReviewBatches(large).every(batch => batch.length <= 10));
+
+  // A model can miscount a valid answer even when it cites the true limit.
+  const label = "7. E-MAIL ADDRESS (Optional). Line 1 of 2. 20 characters max.";
+  const email = { id: "162R", value: "tet@example.com", sources: [label] };
+  const [[sent]] = formReviewBatches([email, { ...target, sources: [target.sources[0] + " Maximum of 40 characters."] }]);
+  assert.equal(sent.value.length, 15);
+  assert.ok(sent.sources.every(source => !source.includes("20 characters")));
+  const [[withContext]] = formReviewBatches([{ ...target, sources: [target.sources[0] + " Maximum of 40 characters."] }]);
+  assert.deepEqual(withContext.sources, target.sources);
+  const falseLength = { id: email.id, evidence: label, message: "The email address exceeds the maximum length of 20 characters. Please shorten the email address." };
+  const resultsWithLength = parseFormReview(JSON.stringify({ warnings: [
+    falseLength,
+    { ...warning, message: "This answer is too long." },
+    warning,
+  ] }), [email, target]);
+  assert.deepEqual(resultsWithLength, [{ id: target.id, message: warning.message }]);
+  const limited = validationEntry({ id: email.id, alternativeText: label }, email.value);
+  assert.deepEqual(validateForm([limited], new Map()), []);
+  limited.saved = "long-name@example.com";
+  assert.deepEqual(validateForm([limited], new Map()).map(({ key, width }) => [key, width]),
+    [["Enter no more than {0} characters.", 20]]);
 }
 
 /**

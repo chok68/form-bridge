@@ -1,4 +1,5 @@
 import { loadCloudConfig } from "./declaration-panel.mjs";
+import { declaredCharacterLimit } from "../nano/form-review.mjs";
 
 const dateFormat = /\b(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})([./-])(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\1(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\b/giu;
 const datePart = /^(.*?[.!?])\s*Enter\s+(\d)[ -]+digits?\s+(?:(?:for|of)\s+)?(?:the\s+)?(month|day|year)\b/iu;
@@ -236,10 +237,11 @@ export function validateForm(entries, sources) {
     if (!textField || dateWidgets.has(field)) continue;
     const label = field.alternativeText ?? "";
     const width = declaredDigitWidth(label);
+    const maxLength = field.maxLen || declaredCharacterLimit(label);
     const value = typeof entry.saved === "string" ? entry.saved.trim() : "";
     if (value && width && !hasDigits(value, width)) findings.push({ entry, key: "Enter exactly {0} digits.", width });
-    else if (typeof entry.saved === "string" && field.maxLen && entry.saved.length > field.maxLen) {
-      findings.push({ entry, key: "Enter no more than {0} characters.", width: field.maxLen });
+    else if (typeof entry.saved === "string" && maxLength && entry.saved.length > maxLength) {
+      findings.push({ entry, key: "Enter no more than {0} characters.", width: maxLength });
     }
     if (value && field.maxLen === 1 && /\b(?:middle initial|inicial del segundo nombre)\b/iu.test(label) &&
       !/^\p{L}\p{M}*$/u.test(value)) {
