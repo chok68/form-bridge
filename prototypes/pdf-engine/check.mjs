@@ -178,6 +178,45 @@ async function checkPdfRuleSources() {
   }
 }
 
+/** Exercise the VA form's real metadata and reconcile a cited date with its three widgets. */
+async function checkVaValidationCoverage() {
+  const task = loadPdf(await readFile(new URL(vaSample, samples)));
+  try {
+    const document = await task.promise;
+    const values = new Map([
+      ["148R", "8"], ["150R", "123"], ["151R", "aa"], ["153R", "1234"], ["154R", "02"], ["155R", "29"], ["156R", "2023"],
+      ["157R", "abc"], ["158R", "123"], ["169R", "12ABC"], ["177R", "01"], ["178R", "15"],
+    ]);
+    const entries = [];
+    for (const page of [1, 2]) {
+      const widgets = await readFields(await document.getPage(page));
+      entries.push(...widgets.filter(field => editorType(field) === "text")
+        .map(field => validationEntry(field, values.get(field.id), page)));
+    }
+    const issues = new Map(validateForm(entries, new Map()).map(({ entry, key }) => [entry.field.id, key]));
+    for (const id of ["151R", "152R", "153R", "157R", "159R", "160R", "169R"]) {
+      assert.equal(issues.get(id), "Enter exactly {0} digits.", id);
+    }
+    assert.equal(issues.get("148R"), "Enter one letter for the middle initial.");
+    assert.equal(issues.get("155R"), "Check that this calendar date exists.");
+    assert.equal(issues.get("143R"), "Enter {0} digits for this part of the date.");
+    assert.ok(!issues.has("170R"), "An empty ZIP extension must remain optional.");
+    assert.ok(!issues.has("161R"), "An empty international number must remain optional.");
+
+    // A date format cited by the model binds to the grouped birth date rather than one box.
+    const { fields, local } = collectPdfRuleFields(entries, new Map());
+    const quote = "VETERAN'S DATE OF BIRTH (MM/DD/YYYY)";
+    const [source] = pdfRuleRequests([{ page: 1, text: quote }], fields);
+    assert.deepEqual(source.fields.map(field => field.id), ["154R"]);
+    const [rule] = parsePdfRules(JSON.stringify({ rules: [{ fieldId: "154R", kind: "date", quote }] }), source, fields);
+    assert.equal(evaluatePdfRule(rule, local.get("154R")).warning, "Enter a valid date in {0} format.");
+    const corrected = entries.map(entry => entry.field.id === "156R" ? { ...entry, saved: "2024" } : entry);
+    assert.equal(evaluatePdfRule(rule, collectPdfRuleFields(corrected, new Map()).local.get("154R")).warning, undefined);
+  } finally {
+    await task.destroy();
+  }
+}
+
 /**
  * Collect widgets and verify that their rectangles map to the rendered page.
  * @param {object} pdf - A loaded PDF.js document.
@@ -1331,6 +1370,7 @@ async function check(name, count, translationFont) {
 if (output) await mkdir(output, { recursive: true });
 await checkReviewStartupAsset();
 await checkPdfRuleSources();
+await checkVaValidationCoverage();
 checkFormRules();
 checkNanoConversation();
 checkPageOrder();

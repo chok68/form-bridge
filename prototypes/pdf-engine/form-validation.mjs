@@ -1,9 +1,35 @@
 import { loadCloudConfig } from "./declaration-panel.mjs";
 
 const dateFormat = /\b(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})([./-])(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\1(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\b/giu;
-const datePart = /^(.*?[.!?])\s*Enter\s+(\d)\s+digits?\s+(?:(?:for|of)\s+)?(?:the\s+)?(month|day|year)\b/iu;
+const datePart = /^(.*?[.!?])\s*Enter\s+(\d)[ -]+digits?\s+(?:(?:for|of)\s+)?(?:the\s+)?(month|day|year)\b/iu;
 const emailLabel = /\b(?:e[-– ]?mail|correo electr[oó]nico)\b/iu;
 const linePart = /^(.+?)\.\s*(?:Line|L[ií]nea)\s+(\d+)\s+(?:of|de)\s+(\d+)\b/iu;
+const digitWidths = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+
+/** @param {string} text - The PDF's own fixed-width numeric instruction. */
+function declaredDigitWidth(text) {
+  if (/\b(?:maximum|max|up to|at least|at most|min|minimum)\b/iu.test(text)) return undefined;
+  const digit = /\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)[ -]+digits?\b/iu.exec(text)?.[1]?.toLowerCase();
+  return digitWidths[digit] ?? (Number(digit) || undefined);
+}
+
+/**
+ * Match complete dates explicitly split into month, day and year by widget captions.
+ * @param {object[]} entries - The document's editable widget records.
+ * @returns {object[][]} Groups of date part records.
+ */
+function splitDateGroups(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const part = entry.editable && entry.field.fieldType === "Tx" && !entry.field.password && entry.field.alternativeText?.match(datePart);
+    if (!part) continue;
+    const [, label, width, role] = part;
+    const key = JSON.stringify([entry.page, label.trim().toLowerCase()]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ entry, width: Number(width), name: role.toLowerCase() });
+  }
+  return [...groups.values()].filter(parts => parts.length === 3 && new Set(parts.map(part => part.name)).size === 3);
+}
 
 /**
  * Collect the PDF's own captions and evidence without using AI-generated labels.
@@ -51,6 +77,14 @@ export function collectPdfRuleFields(entries, sources) {
     const saved = group.map(({ entry }) => typeof entry.saved === "string" ? entry.saved.trim() : "").join("");
     local.set(first.field.id, { ...first, saved, filled: Boolean(saved), widgets: group.map(({ entry }) => entry.field) });
     for (const { entry } of group.slice(1)) continuations.add(entry.field.id);
+  }
+  // Represent a split date with one model identifier, while retaining its three local answers.
+  for (const parts of splitDateGroups(entries)) {
+    const first = parts.find(part => part.name === "month").entry;
+    local.set(first.field.id, {
+      ...first, filled: parts.some(part => part.entry.filled), dateParts: parts, widgets: parts.map(part => part.entry.field),
+    });
+    for (const { entry } of parts) if (entry !== first) continuations.add(entry.field.id);
   }
   return { fields: candidates.filter(field => !continuations.has(field.id)), local };
 }
@@ -115,13 +149,24 @@ function matchesDate(value, format) {
  * @returns {object} Whether the rule can run and an optional warning and format.
  */
 export function evaluatePdfRule({ kind, quote }, entry) {
-  if (!entry || /\b(?:if|unless|when|except|where applicable|si|salvo|cuando|excepto)\b/iu.test(quote)) return {};
+  if (!entry) return {};
+  const condition = /\b(?:if|unless|when|except|where applicable|si|salvo|cuando|excepto)\b/iu;
+  // “If applicable” permits an empty answer, while a filled answer still has to match its format.
+  const instruction = quote.replace(/\(\s*if applicable\s*\)/giu, "");
+  if (condition.test(instruction)) return {};
   if (kind === "required" && /\b(?:is required|must be (?:completed|filled)|mandatory|obligatori[oa]|debe completarse)[).!]*$/iu.test(quote) &&
     !/\b(?:not|optional|opcional|no|for|para)\b/iu.test(quote)) {
     return { checked: true, warning: entry.filled ? undefined : "Complete this required field." };
   }
   if (entry.field.fieldType !== "Tx" || entry.field.password) return {};
   const value = typeof entry.saved === "string" ? entry.saved.trim() : "";
+  if (kind === "digits") {
+    const width = declaredDigitWidth(quote);
+    if (width && !entry.widgets) {
+      const format = width;
+      return { checked: true, warning: value && !hasDigits(value, width) ? "Enter exactly {0} digits." : undefined, format };
+    }
+  }
   if (kind === "email" && emailLabel.test(quote)) {
     const invalid = value && !/^[^\s@]+@[^\s@]+$/u.test(value);
     return { checked: true, warning: invalid ? "Enter a valid email address." : undefined };
@@ -129,11 +174,28 @@ export function evaluatePdfRule({ kind, quote }, entry) {
   if (kind === "date") {
     const formats = declaredDateFormats({}, [quote]);
     if (formats.length) {
-      const invalid = value && !formats.some(format => matchesDate(value, format));
+      const invalid = entry.dateParts ? splitDateFindings(entry.dateParts).length > 0
+        : value && !formats.some(format => matchesDate(value, format));
       return { checked: true, warning: invalid ? "Enter a valid date in {0} format." : undefined, format: formats.join(" / ") };
     }
   }
   return {};
+}
+
+/** @param {string} value - The applied text. @param {number} width - The required digit count. */
+function hasDigits(value, width) {
+  return /^\d+$/u.test(value) && value.length === width;
+}
+
+/** @param {object[]} parts - Month, day and year with their documented widths. */
+function splitDateFindings(parts) {
+  if (!parts.some(part => part.entry.filled)) return [];
+  const findings = parts.filter(({ entry, width }) => !hasDigits(String(entry.saved ?? "").trim(), width))
+    .map(({ entry, width }) => ({ entry, key: "Enter {0} digits for this part of the date.", width }));
+  if (findings.length) return findings;
+  const date = Object.fromEntries(parts.map(({ entry, name, width }) => [name, Number(entry.saved) + (name === "year" && width === 2 ? 2000 : 0)]));
+  return calendarDate(date.year, date.month, date.day) ? []
+    : [{ entry: parts.find(part => part.name === "day").entry, key: "Check that this calendar date exists." }];
 }
 
 /**
@@ -145,7 +207,9 @@ export function evaluatePdfRule({ kind, quote }, entry) {
 export function validateForm(entries, sources) {
   const fields = new Map();
   const findings = [];
-  const splitDates = new Map();
+  const splitDates = splitDateGroups(entries);
+  const dateWidgets = new Set(splitDates.flatMap(parts => parts.map(part => part.entry.field)));
+  const digitGroups = new Map();
 
   // A repeated field can have several appearances, including alternate checkbox exports.
   for (const entry of entries.filter(item => item.editable)) {
@@ -158,7 +222,7 @@ export function validateForm(entries, sources) {
     const field = entry.field;
     const evidence = widgets.flatMap(widget => validationEvidence(widget.field, sources.get(widget.field)));
     const textField = field.fieldType === "Tx" && !field.password;
-    const formats = textField ? declaredDateFormats(field, evidence) : [];
+    const formats = textField && !dateWidgets.has(field) ? declaredDateFormats(field, evidence) : [];
     const format = formats.join(" / ");
     const required = widgets.some(widget => widget.field.required ||
       /\(\s*(?:required|obligatori[oa])\s*\)\s*[:.]?\s*$/iu.test(widget.field.alternativeText ?? ""));
@@ -168,27 +232,34 @@ export function validateForm(entries, sources) {
     if (entry.filled && format && typeof entry.saved === "string" && !formats.some(pattern => matchesDate(entry.saved, pattern))) {
       findings.push({ entry, key: "Enter a valid date in {0} format.", format });
     }
-    // Group explicitly named month, day, and year boxes without guessing their positions.
-    const part = textField && field.alternativeText?.match(datePart);
-    if (part) {
-      const group = `${entry.page}:${part[1].trim().toLowerCase()}`;
-      if (!splitDates.has(group)) splitDates.set(group, []);
-      splitDates.get(group).push({ entry, width: Number(part[2]), name: part[3].toLowerCase() });
+    if (!textField || dateWidgets.has(field)) continue;
+    const label = field.alternativeText ?? "";
+    const width = declaredDigitWidth(label);
+    const value = typeof entry.saved === "string" ? entry.saved.trim() : "";
+    if (value && width && !hasDigits(value, width)) findings.push({ entry, key: "Enter exactly {0} digits.", width });
+    else if (typeof entry.saved === "string" && field.maxLen && entry.saved.length > field.maxLen) {
+      findings.push({ entry, key: "Enter no more than {0} characters.", width: field.maxLen });
+    }
+    if (value && field.maxLen === 1 && /\b(?:middle initial|inicial del segundo nombre)\b/iu.test(label) &&
+      !/^\p{L}\p{M}*$/u.test(value)) {
+      findings.push({ entry, key: "Enter one letter for the middle initial." });
+    }
+    // A documented three-part number is incomplete after any part has been entered.
+    const segment = width && /^(.+?)\.\s*(?:Enter\s+)?(first|middle|last|three digits of area code)\b/iu.exec(label);
+    if (segment) {
+      const key = JSON.stringify([entry.page, segment[1].toLowerCase()]);
+      if (!digitGroups.has(key)) digitGroups.set(key, []);
+      digitGroups.get(key).push({ role: segment[2].toLowerCase().replace("three digits of area code", "first"), entry, width });
     }
   }
 
-  // Report incomplete split dates only when the user has started to supply a date.
-  for (const parts of splitDates.values()) {
-    if (parts.length !== 3 || new Set(parts.map(part => part.name)).size !== 3 || !parts.some(part => part.entry.filled)) continue;
-    const invalid = parts.filter(({ entry, width }) => !new RegExp(`^\\d{${width}}$`, "u").test(String(entry.saved ?? "").trim()));
-    for (const { entry, width } of invalid) {
-      if (!findings.some(finding => finding.entry === entry)) findings.push({ entry, key: "Enter {0} digits for this part of the date.", width });
+  for (const parts of digitGroups.values()) {
+    if (parts.length !== 3 || new Set(parts.map(part => part.role)).size !== 3 || !parts.some(part => part.entry.filled)) continue;
+    for (const { entry, width } of parts) {
+      if (!entry.filled) findings.push({ entry, key: "Enter exactly {0} digits.", width });
     }
-    if (invalid.length) continue;
-    const date = Object.fromEntries(parts.map(({ entry, name, width }) => [name, Number(entry.saved) + (name === "year" && width === 2 ? 2000 : 0)]));
-    if (!calendarDate(date.year, date.month, date.day)) findings.push({ entry: parts.find(part => part.name === "day").entry, key: "Check that this calendar date exists." });
   }
-  return findings;
+  return findings.concat(splitDates.flatMap(splitDateFindings));
 }
 
 /**
@@ -217,6 +288,7 @@ export function createFormValidation(ui, select, copy, readSources,
   const ruleCache = new WeakMap();
   let documentKey;
   let currentEntries = [];
+  let validationSources;
   let review;
   let canDownload = false;
 
@@ -272,6 +344,7 @@ export function createFormValidation(ui, select, copy, readSources,
    */
   async function open(entries) {
     close();
+    currentEntries = entries;
     const current = {
       controller: new AbortController(), preparing: true, running: false, targets: [], entries: new Map(),
       hasRuleDocument: Boolean(readRulePages && entries.some(entry => entry.editable)),
@@ -288,10 +361,7 @@ export function createFormValidation(ui, select, copy, readSources,
     // Metadata validation still works when the PDF's printed text cannot be read.
     const sources = await readSources().catch(() => new Map());
     if (review !== current) return;
-    const findings = validateForm(entries, sources);
-    pdfWarnings.replaceChildren(...findings.map(({ entry, key, format, width }) => warningItem(entry,
-      t(key, copy.language === "es" ? format?.replaceAll("Y", "A") ?? width : format ?? width))));
-    message(pdfStatus, findings.length ? "Check the fields below before downloading." : "The PDF rules found no issues in the editable fields.");
+    validationSources = sources;
     if (current.hasRuleDocument && !ruleCache.has(documentKey)) {
       current.sources = sources;
       current.ruleFields = collectPdfRuleFields(entries, sources);
@@ -310,7 +380,7 @@ export function createFormValidation(ui, select, copy, readSources,
       current.targets.push({ id: field.id, value: saved.trim().slice(0, 600), sources: evidence });
     }
     current.preparing = false;
-    refreshRuleResults();
+    onRulesChanged(refreshRuleResults());
     message(nanoStatus, current.targets.length ? "Checking AI review availability…"
       : "Apply a text answer in a field with a readable label to review it with AI.");
     renderControls();
@@ -383,6 +453,15 @@ export function createFormValidation(ui, select, copy, readSources,
   /** Evaluate cached rules against the latest applied values and refresh the open list. */
   function refreshRuleResults() {
     const invalid = new Set();
+    if (validationSources) {
+      const findings = validateForm(currentEntries, validationSources);
+      for (const { entry } of findings) invalid.add(entry.field);
+      if (review && !review.preparing) {
+        pdfWarnings.replaceChildren(...findings.map(({ entry, key, format, width }) => warningItem(entry,
+          t(key, copy.language === "es" ? format?.replaceAll("Y", "A") ?? width : format ?? width), undefined, true)));
+        message(pdfStatus, findings.length ? "Check the fields below before downloading." : "The PDF rules found no issues in the editable fields.");
+      }
+    }
     const cached = ruleCache.get(documentKey);
     if (!cached) return invalid;
     const { local } = collectPdfRuleFields(currentEntries, cached.sources);
@@ -395,7 +474,8 @@ export function createFormValidation(ui, select, copy, readSources,
         for (const field of entry.widgets ?? [entry.field]) invalid.add(field);
       }
       if (!review || review.preparing) continue;
-      const summary = warning ? t(warning, copy.language === "es" ? format?.replaceAll("Y", "A") : format)
+      const formatLabel = copy.language === "es" && typeof format === "string" ? format.replaceAll("Y", "A") : format;
+      const summary = warning ? t(warning, formatLabel)
         : t(checked ? "Rule checked." : "Check this instruction manually.");
       items.push(warningItem(entry, t("{0} Source on page {1}: “{2}”", summary, rule.page, rule.quote), rule.page, Boolean(warning)));
     }
@@ -413,7 +493,10 @@ export function createFormValidation(ui, select, copy, readSources,
    * @returns {Set<object>} Widgets with a confirmed rule violation.
    */
   function updateDocument(key, entries) {
-    if (key !== documentKey) close();
+    if (key !== documentKey) {
+      close();
+      validationSources = undefined;
+    }
     documentKey = key;
     currentEntries = entries;
     return refreshRuleResults();
