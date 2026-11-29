@@ -8,6 +8,7 @@ import { addressSchema, buildAddressPrompt, parseAddressSuggestion } from "./add
 import { buildPageNamingPrompt, buildPageOrderPrompt, pageNameSchema, pageOrderSchema, parsePageNames, parsePageOrder } from "./page-naming.mjs";
 import { nanoActivityEvent, nanoConversationEvent } from "./nano-feedback.mjs";
 import { buildFormReviewPrompt, formReviewBatches, formReviewSchema, parseFormReview } from "./form-review.mjs";
+import { buildPdfRulePrompt, parsePdfRules, pdfRuleRequests, pdfRuleSchema } from "./pdf-rules.mjs";
 import {
   buildDeclarationPrompt, buildSpanishReviewPrompt, declarationSchema, parseDeclarationTranslation, spanishReviewSchema,
 } from "./declaration-assistance.mjs";
@@ -421,6 +422,40 @@ export function reviewFormWithFirebase(fields, config, { language, signal, onPro
     }, () => !signal.aborted);
     return result?.text;
   });
+}
+
+/**
+ * Extract cited rules from the printed PDF, with no access to applied answers.
+ * @param {object[]} pages - Printed page excerpts, including OCR when needed.
+ * @param {object[]} fields - Widget identifiers and source labels.
+ * @param {object} options - Abort signal, progress callback, and optional approved cloud configuration.
+ * @returns {Promise<object[]>} Verified rule proposals from all excerpts.
+ */
+export async function extractPdfRules(pages, fields, { signal, onProgress, config }) {
+  const requests = pdfRuleRequests(pages, fields);
+  if (!requests.length) return [];
+  const operation = {};
+  const model = config ? undefined : createLocalModel(pdfRuleSchema, { ...languageOptions, signal });
+  await model?.initializeDeviceModel();
+  const rules = [];
+  // Share a conversation across batches and stop submitting excerpts when the review closes.
+  for (const [index, source] of requests.entries()) {
+    signal.throwIfAborted();
+    const onInference = () => onProgress(index + 1, requests.length);
+    const prompt = buildPdfRulePrompt(source);
+    let text;
+    if (config) {
+      const result = await requestInCloud(prompt, pdfRuleSchema, config, { operation, onInference }, () => !signal.aborted);
+      text = result?.text;
+    } else {
+      onInference();
+      const { response } = await generateWithActivity(model, prompt, undefined, undefined, operation);
+      text = response.text();
+    }
+    signal.throwIfAborted();
+    rules.push(...parsePdfRules(text, source, fields));
+  }
+  return rules;
 }
 
 /**

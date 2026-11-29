@@ -15,8 +15,9 @@ import { createDeclarationPanel } from "./declaration-panel.mjs";
 import { findPrintedEvidence, findPrintedLabels, findW9SDateLabels, isVaForm, outsidePrintedSpans, pdfFieldTitle, readableFieldLabel, spanishGuidance } from "./field-guidance.mjs";
 import { readFormContext, verifiedFormSummary } from "./form-context.mjs";
 import { shortFieldLabel } from "./form-navigation.mjs";
-import { createFormValidation, validateForm } from "./form-validation.mjs";
+import { collectPdfRuleFields, createFormValidation, evaluatePdfRule, validateForm } from "./form-validation.mjs";
 import { formReviewBatches, parseFormReview } from "../nano/form-review.mjs";
+import { parsePdfRules, pdfRuleRequests } from "../nano/pdf-rules.mjs";
 import { createCopy } from "./localization.mjs";
 import { isMC030, mc030Guidance } from "./mc030-fields.mjs";
 import { findIRS1040Labels } from "./irs1040-fields.mjs";
@@ -124,6 +125,57 @@ function checkFormReviewEvidence() {
  */
 function loadPdf(bytes) {
   return getDocument({ data: new Uint8Array(bytes), enableXfa: false, standardFontDataUrl: fonts });
+}
+
+/** Exercise cited proposals with a field caption and a general instructions section in two real PDFs. */
+async function checkPdfRuleSources() {
+  const fixtures = [
+    {
+      file: vaSample, page: 1, label: "E-Mail Address", kind: "email", quote: "E-MAIL ADDRESS (Optional)",
+    },
+    {
+      file: sample.pdfFile, page: 1, label: "Social Security Number", kind: "advisory",
+      quote: "will be required to have a social security number (SSN) that is valid for work",
+    },
+  ];
+  for (const { file, page, label, kind, quote } of fixtures) {
+    const task = loadPdf(await readFile(new URL(file, samples)));
+    try {
+      const document = await task.promise;
+      const sourcePage = await document.getPage(page);
+      const widgets = await readFields(sourcePage);
+      const viewport = sourcePage.getViewport({ scale: 1 });
+      const boxes = new Map(widgets.map(field => [field.id, fieldBox(viewport, field.rect)]));
+      const spans = outsidePrintedSpans(widgets, boxes, textBoxes(viewport, await sourcePage.getTextContent()));
+      const text = spans.map(span => span.text).join(" ");
+      const emailWidgets = widgets.filter(field => /E-MAIL ADDRESS.*Line [12] of 2/iu.test(field.alternativeText ?? ""));
+      const entries = emailWidgets.map((field, index) => validationEntry(field, index ? "gg" : "ff", page));
+      const { fields, local } = entries.length ? collectPdfRuleFields(entries, new Map())
+        : { fields: [{ id: "field", labels: [label] }], local: new Map() };
+      assert.equal(fields.length, 1);
+      const [{ id: fieldId }] = fields;
+      const sources = pdfRuleRequests([{ page, text }], fields);
+      const source = sources.find(chunk => chunk.text.includes(quote) && chunk.fields.length);
+      assert.ok(source, quote);
+      const result = JSON.stringify({ rules: [{ fieldId, kind, quote }, { fieldId, kind, quote: "Invented rule" }] });
+      const [rule, extra] = parsePdfRules(result, source, fields);
+      assert.deepEqual(rule, { fieldId, kind, quote, page });
+      assert.equal(extra, undefined);
+      const entry = local.get(fieldId) ?? validationEntry({ id: fieldId }, "ffgg");
+      if (kind === "email") {
+        assert.equal(emailWidgets.length, 2);
+        assert.equal(entry.saved, "ffgg");
+        assert.equal(evaluatePdfRule(rule, entry).warning, "Enter a valid email address.");
+        for (const saved of ["", "ana@example.com"]) {
+          assert.deepEqual(evaluatePdfRule(rule, { ...entry, saved }), { checked: true, warning: undefined });
+        }
+      } else {
+        assert.deepEqual(evaluatePdfRule(rule, entry), {});
+      }
+    } finally {
+      await task.destroy();
+    }
+  }
 }
 
 /**
@@ -287,7 +339,7 @@ function checkNanoConversation() {
 /** Exercise the dialog's warnings, navigation, local model, and cancellation without a live model. */
 async function checkFormValidationControls() {
   const ui = controls(["review-nano", "review-download", "validation-status", "validation-nano-status",
-    "validation-warnings", "validation-nano-warnings"]);
+    "validation-warnings", "validation-nano-warnings", "extract-pdf-rules", "pdf-rules-status"]);
   const address = validationEntry({ id: "address", alternativeText: "Enter your address in the destination country." }, "Sample Street, Spain", 2);
   const password = validationEntry({ id: "password", alternativeText: "Password", password: true }, "exclude me");
   const date = validationEntry({ id: "date", required: true, alternativeText: "Fecha (DD/MM/AAAA)" }, "", 3);
@@ -297,6 +349,8 @@ async function checkFormValidationControls() {
   let availability = "available";
   let cloudConfigured = true;
   let cloudCalls = 0;
+  let extractionCalls = 0;
+  const rulePages = [{ page: 2, text: "E-Mail Address (Optional)" }];
   const cloudConfig = {};
   const previousDocument = globalThis.document;
   const previousConfirm = globalThis.confirm;
@@ -311,11 +365,20 @@ async function checkFormValidationControls() {
   }
   ui["validation-warnings"] = element();
   ui["validation-nano-warnings"] = element();
+  ui["pdf-rule-items"] = element();
   globalThis.document = { createElement: element };
   try {
     const review = createFormValidation(ui, entry => selected.push(entry), createCopy("es"), async () => new Map(), async () => ({
       deviceAvailability: async () => availability,
       hasCloudConfig: config => cloudConfigured && config === cloudConfig,
+      async extractPdfRules(pages, fields, { config, onProgress }) {
+        ++extractionCalls;
+        assert.equal(config, cloudConfig);
+        assert.deepEqual(pages, rulePages);
+        assert.deepEqual(fields, [{ id: "email", labels: ["E-Mail Address (Optional)"] }]);
+        onProgress(1, 1);
+        return [{ fieldId: "email", kind: "email", page: 2, quote: rulePages[0].text }];
+      },
       async reviewFormWithFirebase(fields, config, { language }) {
         ++cloudCalls;
         assert.equal(config, cloudConfig);
@@ -331,7 +394,7 @@ async function checkFormValidationControls() {
         onProgress(1, 1);
         return complete.promise;
       },
-    }), async () => cloudConfig);
+    }), async () => cloudConfig, async () => rulePages);
     review.allowDownload(true);
     const opening = review.open([address, password, date]);
     assert.equal(ui["review-download"].disabled, true);
@@ -395,6 +458,24 @@ async function checkFormValidationControls() {
     await review.open(labeled);
     assert.equal(ui["review-nano"].disabled, false);
     assert.equal(ui["review-nano"].textContent, "Revisar respuestas con Nano en este dispositivo");
+
+    // Cloud rule extraction sends only the printed source and performs the email check locally.
+    availability = "unavailable";
+    await review.open([labeled[1]]);
+    const extraction = ui["extract-pdf-rules"];
+    assert.equal(extraction.textContent, "Extraer reglas del PDF con Firebase");
+    globalThis.confirm = prompt => {
+      assert.match(prompt, /Se excluyen las respuestas de los campos/u);
+      return false;
+    };
+    extraction.dispatchEvent(new Event("click"));
+    assert.equal(extractionCalls, 0);
+    globalThis.confirm = () => true;
+    extraction.dispatchEvent(new Event("click"));
+    await setImmediate();
+    assert.equal(extractionCalls, 1);
+    assert.match(ui["pdf-rule-items"].children[0].children[0].children[1].textContent,
+      /Introduce un correo electrónico válido.*página 2/u);
     review.close();
   } finally {
     if (previousConfirm) globalThis.confirm = previousConfirm;
@@ -1227,6 +1308,7 @@ async function check(name, count, translationFont) {
 
 if (output) await mkdir(output, { recursive: true });
 await checkReviewStartupAsset();
+await checkPdfRuleSources();
 checkFormRules();
 checkNanoConversation();
 checkPageOrder();

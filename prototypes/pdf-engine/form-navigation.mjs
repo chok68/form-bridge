@@ -33,13 +33,14 @@ export function shortFieldLabel(label) {
  * @param {function(object):Promise<void>} select - Open a field and focus its editor.
  * @param {object} copy - Viewer locale and message functions.
  * @param {function():Promise<Map<object,string[]>>} readValidationSources - Printed evidence from the current PDF.
+ * @param {function(AbortSignal):Promise<object[]>} readRulePages - Printed text across the current PDF.
  * @returns {object} Navigation display, with a shared review and download entry point.
  */
-export function createFormNavigation(ui, select, copy = createCopy(), readValidationSources) {
+export function createFormNavigation(ui, select, copy = createCopy(), readValidationSources, readRulePages) {
   const { t } = copy;
   const cards = ui["field-cards"];
   const dialog = ui["review-dialog"];
-  const validation = createFormValidation(ui, go, copy, readValidationSources);
+  const validation = createFormValidation(ui, go, copy, readValidationSources, undefined, undefined, readRulePages);
   let entries = [];
   let current = -1;
   let busy = false;

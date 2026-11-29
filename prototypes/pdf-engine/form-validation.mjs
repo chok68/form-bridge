@@ -2,6 +2,8 @@ import { loadCloudConfig } from "./declaration-panel.mjs";
 
 const dateFormat = /\b(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})([./-])(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\1(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\b/giu;
 const datePart = /^(.*?[.!?])\s*Enter\s+(\d)\s+digits?\s+(?:(?:for|of)\s+)?(?:the\s+)?(month|day|year)\b/iu;
+const emailLabel = /\b(?:e[-– ]?mail|correo electr[oó]nico)\b/iu;
+const linePart = /^(.+?)\.\s*(?:Line|L[ií]nea)\s+(\d+)\s+(?:of|de)\s+(\d+)\b/iu;
 
 /**
  * Collect the PDF's own captions and evidence without using AI-generated labels.
@@ -11,6 +13,46 @@ const datePart = /^(.*?[.!?])\s*Enter\s+(\d)\s+digits?\s+(?:(?:for|of)\s+)?(?:th
  */
 export function validationEvidence(field, fragments = []) {
   return [...new Set([field.alternativeText, ...fragments].map(text => text?.replace(/\s+/gu, " ").trim()).filter(Boolean))];
+}
+
+/**
+ * Build original labels for rule extraction and keep applied values in a separate local map.
+ * @param {object[]} entries - Navigation records for the document.
+ * @param {Map<object,string[]>} sources - Source captions by widget.
+ * @returns {object} Model candidates and local entries, including complete split email fields.
+ */
+export function collectPdfRuleFields(entries, sources) {
+  const candidates = [];
+  const local = new Map();
+  const lines = new Map();
+  for (const entry of entries) {
+    const { field, editable, page } = entry;
+    if (!editable || field.password) continue;
+    const labels = validationEvidence(field, sources.get(field)?.slice(0, 2)).map(text =>
+      text.replace(/^\d+[.)]\s*/u, "").split(/\.\s+(?=(?:enter|write|line|l[ií]nea|escrib[ae]|ingres[ae])\b)/iu)[0]);
+    const names = [...new Set(labels)].filter(text => text.length <= 120);
+    if (!names.length) continue;
+    candidates.push({ id: field.id, labels: names });
+    local.set(field.id, entry);
+
+    // PDFs sometimes divide one email address across explicitly numbered continuation lines.
+    const part = field.fieldType === "Tx" && field.alternativeText?.match(linePart);
+    if (part && emailLabel.test(part[1])) {
+      const key = JSON.stringify([page, part[1], part[3]]);
+      if (!lines.has(key)) lines.set(key, []);
+      lines.get(key).push({ entry, number: Number(part[2]), count: Number(part[3]) });
+    }
+  }
+  const continuations = new Set();
+  for (const group of lines.values()) {
+    group.sort((a, b) => a.number - b.number);
+    if (group.length < 2 || group.length !== group[0].count || !group.every((part, index) => part.number === index + 1)) continue;
+    const first = group[0].entry;
+    const saved = group.map(({ entry }) => typeof entry.saved === "string" ? entry.saved.trim() : "").join("");
+    local.set(first.field.id, { ...first, saved, filled: Boolean(saved) });
+    for (const { entry } of group.slice(1)) continuations.add(entry.field.id);
+  }
+  return { fields: candidates.filter(field => !continuations.has(field.id)), local };
 }
 
 /**
@@ -64,6 +106,34 @@ function matchesDate(value, format) {
   // Treat a two-digit year as a year in 2000–2099 for leap-day validation.
   const values = new Map(parts.map((part, index) => [part[0], Number(numbers[index]) + (part === "YY" ? 2000 : 0)]));
   return calendarDate(values.get("Y"), values.get("M"), values.get("D"));
+}
+
+/**
+ * Interpret a verified citation using the small set of checks the viewer can execute.
+ * @param {object} rule - Rule type and literal PDF text.
+ * @param {object|undefined} entry - Original widget and its current applied answer.
+ * @returns {object} Whether the rule can run and an optional warning and format.
+ */
+export function evaluatePdfRule({ kind, quote }, entry) {
+  if (!entry || /\b(?:if|unless|when|except|where applicable|si|salvo|cuando|excepto)\b/iu.test(quote)) return {};
+  if (kind === "required" && /\b(?:is required|must be (?:completed|filled)|mandatory|obligatori[oa]|debe completarse)[).!]*$/iu.test(quote) &&
+    !/\b(?:not|optional|opcional|no|for|para)\b/iu.test(quote)) {
+    return { checked: true, warning: entry.filled ? undefined : "Complete this required field." };
+  }
+  if (entry.field.fieldType !== "Tx" || entry.field.password) return {};
+  const value = typeof entry.saved === "string" ? entry.saved.trim() : "";
+  if (kind === "email" && emailLabel.test(quote)) {
+    const invalid = value && !/^[^\s@]+@[^\s@]+$/u.test(value);
+    return { checked: true, warning: invalid ? "Enter a valid email address." : undefined };
+  }
+  if (kind === "date") {
+    const formats = declaredDateFormats({}, [quote]);
+    if (formats.length) {
+      const invalid = value && !formats.some(format => matchesDate(value, format));
+      return { checked: true, warning: invalid ? "Enter a valid date in {0} format." : undefined, format: formats.join(" / ") };
+    }
+  }
+  return {};
 }
 
 /**
@@ -129,16 +199,20 @@ export function validateForm(entries, sources) {
  * @param {function():Promise<Map<object,string[]>>} readSources - Load the current PDF's printed evidence.
  * @param {function():Promise<object>} loadSdk - Load the browser inference module.
  * @param {function():Promise<object>} loadConfig - Load the viewer's public cloud settings.
+ * @param {function(AbortSignal):Promise<object[]>} [readRulePages] - Load printed evidence across the document.
  * @returns {object} Review lifecycle and export-control methods.
  */
 export function createFormValidation(ui, select, copy, readSources,
-  loadSdk = () => import("../nano-assistance.mjs"), loadConfig = loadCloudConfig) {
+  loadSdk = () => import("../nano-assistance.mjs"), loadConfig = loadCloudConfig, readRulePages) {
   const { t, message } = copy;
   const button = ui["review-nano"];
   const pdfStatus = ui["validation-status"];
   const nanoStatus = ui["validation-nano-status"];
   const pdfWarnings = ui["validation-warnings"];
   const nanoWarnings = ui["validation-nano-warnings"];
+  const rulesButton = ui["extract-pdf-rules"];
+  const rulesStatus = ui["pdf-rules-status"];
+  const rulesList = ui["pdf-rule-items"];
   let review;
   let canDownload = false;
 
@@ -147,26 +221,34 @@ export function createFormValidation(ui, select, copy, readSources,
     ui["review-download"].disabled = !canDownload || review?.preparing === true;
     message(button, review?.provider === "Nano" ? "Review answers with Nano on this device"
       : review?.provider === "Firebase" ? "Review answers with Firebase" : "Review answers with AI");
-    button.disabled = !review?.provider || review.running;
+    button.disabled = !review?.provider || !review.targets.length || review.running;
+    if (rulesButton) {
+      message(rulesButton, review?.provider === "Nano" ? "Extract PDF rules with Nano"
+        : review?.provider === "Firebase" ? "Extract PDF rules with Firebase" : "Extract PDF rules with AI");
+      rulesButton.disabled = !review?.provider || !review.hasRuleDocument || review.running;
+    }
   }
 
   /**
    * Show an actionable warning that focuses the relevant field on selection.
-   * @param {object} entry - The target field's navigation record.
+   * @param {object|undefined} entry - The target field or undefined for a document-wide rule.
    * @param {string} text - The localized warning to show under the field title.
+   * @param {number} [page] - The source page for a document-wide rule.
    * @returns {HTMLLIElement} A field-specific review item.
    */
-  function warningItem(entry, text) {
+  function warningItem(entry, text, page) {
     const item = document.createElement("li");
-    const action = document.createElement("button");
+    const action = document.createElement(entry ? "button" : "div");
     const title = document.createElement("strong");
     const detail = document.createElement("small");
-    action.type = "button";
     action.className = "review-entry";
-    title.textContent = t("{0} · Page {1}", entry.title, entry.page);
+    title.textContent = entry ? t("{0} · Page {1}", entry.title, entry.page) : t("PDF instructions · Page {0}", page);
     detail.textContent = text;
     action.append(title, detail);
-    action.addEventListener("click", () => select(entry));
+    if (entry) {
+      action.type = "button";
+      action.addEventListener("click", () => select(entry));
+    }
     item.append(action);
     return item;
   }
@@ -184,10 +266,15 @@ export function createFormValidation(ui, select, copy, readSources,
    */
   async function open(entries) {
     close();
-    const current = { controller: new AbortController(), preparing: true, running: false, targets: [], entries: new Map() };
+    const current = {
+      controller: new AbortController(), preparing: true, running: false, targets: [], entries: new Map(),
+      hasRuleDocument: Boolean(readRulePages && entries.some(entry => entry.editable)),
+    };
     review = current;
     pdfWarnings.replaceChildren();
     nanoWarnings.replaceChildren();
+    rulesList?.replaceChildren();
+    if (rulesStatus) message(rulesStatus, "");
     message(nanoStatus, "");
     message(pdfStatus, "Checking the PDF's rules…");
     renderControls();
@@ -199,6 +286,7 @@ export function createFormValidation(ui, select, copy, readSources,
     pdfWarnings.replaceChildren(...findings.map(({ entry, key, format, width }) => warningItem(entry,
       t(key, copy.language === "es" ? format?.replaceAll("Y", "A") ?? width : format ?? width))));
     message(pdfStatus, findings.length ? "Check the fields below before downloading." : "The PDF rules found no issues in the editable fields.");
+    if (current.hasRuleDocument) current.ruleFields = collectPdfRuleFields(entries, sources);
 
     // Only send applied text with its own PDF evidence. Passwords stay out of the model input.
     const reviewedFields = new Set();
@@ -216,7 +304,7 @@ export function createFormValidation(ui, select, copy, readSources,
     message(nanoStatus, current.targets.length ? "Checking AI review availability…"
       : "Apply a text answer in a field with a readable label to review it with AI.");
     renderControls();
-    if (current.targets.length) await detectProvider(current);
+    if (current.targets.length || current.hasRuleDocument) await detectProvider(current);
   }
 
   /**
@@ -240,14 +328,15 @@ export function createFormValidation(ui, select, copy, readSources,
       // SDK or configuration errors leave the PDF checks and download available.
     }
     if (review !== current) return;
-    message(nanoStatus, current.provider ? "" : "AI review is unavailable. The PDF rules are still checked.");
+    if (current.targets.length) message(nanoStatus, current.provider ? "" : "AI review is unavailable. The PDF rules are still checked.");
+    if (rulesStatus && current.hasRuleDocument && !current.provider) message(rulesStatus, "AI rule extraction is unavailable.");
     renderControls();
   }
 
   /** Review the current snapshot only after the user chooses the available provider. */
   async function runReview() {
     const current = review;
-    if (!current?.provider || current.running) return;
+    if (!current?.provider || !current.targets.length || current.running) return;
     const { provider, sdk, config, targets, controller } = current;
     const cloud = provider === "Firebase";
     if (cloud && !globalThis.confirm(t("Send the applied text answers and their PDF labels or instructions to Firebase for cloud review? They may contain personal information."))) return;
@@ -279,6 +368,49 @@ export function createFormValidation(ui, select, copy, readSources,
     }
   }
 
+  /** Extract rules on demand and apply only locally supported checks to the snapshot. */
+  async function runRuleExtraction() {
+    const current = review;
+    if (!current?.provider || !current.hasRuleDocument || current.running) return;
+    const { provider, sdk, config, ruleFields, controller } = current;
+    if (config && !globalThis.confirm(t("Send printed PDF excerpts and field labels to Firebase to extract rules? Form answers are excluded. Printed text may contain personal information."))) return;
+    current.running = true;
+    renderControls();
+    rulesList.replaceChildren();
+    message(rulesStatus, "Reading the PDF instructions…");
+    try {
+      const pages = await readRulePages(controller.signal);
+      if (review !== current) return;
+      const rules = await sdk.extractPdfRules(pages, ruleFields.fields, {
+        signal: controller.signal, config,
+        onProgress: (batch, total) => {
+          if (review === current) message(rulesStatus, "{0} is extracting PDF rules ({1}/{2})…", provider, batch, total);
+        },
+      });
+      if (review !== current) return;
+      const seen = new Set();
+      const items = [];
+      // Keep each cited rule once across overlapping excerpts and label manual checks explicitly.
+      for (const rule of rules) {
+        const key = JSON.stringify([rule.page, rule.fieldId, rule.kind, rule.quote]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const entry = ruleFields.local.get(rule.fieldId);
+        const { checked, warning, format } = evaluatePdfRule(rule, entry);
+        const summary = warning ? t(warning, copy.language === "es" ? format?.replaceAll("Y", "A") : format)
+          : t(checked ? "Rule checked." : "Check this instruction manually.");
+        items.push(warningItem(entry, t("{0} Source on page {1}: “{2}”", summary, rule.page, rule.quote), rule.page));
+      }
+      rulesList.replaceChildren(...items);
+      message(rulesStatus, items.length ? "{0} extracted {1} cited PDF rules." : "{0} found no rules it could cite.", provider, items.length);
+    } catch {
+      if (review === current) message(rulesStatus, "{0} could not extract the PDF rules.", provider);
+    } finally {
+      current.running = false;
+      if (review === current) renderControls();
+    }
+  }
+
   /**
    * Update the native download button from the viewer's current permissions.
    * @param {boolean} allowed - Whether the open document can be exported now.
@@ -289,5 +421,6 @@ export function createFormValidation(ui, select, copy, readSources,
   }
 
   button.addEventListener("click", runReview);
+  rulesButton?.addEventListener("click", runRuleExtraction);
   return { open, close, allowDownload };
 }

@@ -27,8 +27,8 @@ const declaration = createDeclarationPanel(ui, undefined, undefined, copy, markN
 const uploadedField = createUploadedFieldPanel(ui, copy, refreshGeneratedGuidance, undefined, markNanoFields);
 const pageNaming = createPageNamePanel(ui, copy, applyPageNames, undefined, group => showNanoFields("page-names", group),
   (key, applied) => showToast(key, applied ? "completed" : "failed", "page-order", ui["nano-conversation"]));
-const pageOcr = createOcrPanel(ui, copy, applyOcrText, current => recognizePage(current, AnnotationMode.DISABLE), refreshPageNaming);
-const navigation = createFormNavigation(ui, selectLocation, copy, readValidationSources);
+const pageOcr = createOcrPanel(ui, copy, applyOcrText, scanPrintedPage, refreshPageNaming);
+const navigation = createFormNavigation(ui, selectLocation, copy, readValidationSources, readRulePages);
 const splitWorkspace = window.matchMedia("(min-width: 700px) and (min-height: 400px)");
 const touchInput = window.matchMedia("(any-pointer: coarse)");
 let loadingTask;
@@ -53,6 +53,8 @@ const pageText = new WeakMap();
 const validationSources = new WeakMap();
 const pageSpans = new WeakMap();
 const scannedSpans = new WeakMap();
+const pageScans = new WeakMap();
+let scanQueue = Promise.resolve();
 const namedPages = new WeakSet();
 const printedLabels = new WeakMap();
 const printedEvidence = new WeakMap();
@@ -481,6 +483,46 @@ function refreshFieldNavigation() {
 function readPageText(sourcePage) {
   if (!pageText.has(sourcePage)) pageText.set(sourcePage, sourcePage.getTextContent().catch(() => ({ items: [] })));
   return pageText.get(sourcePage);
+}
+
+/**
+ * Share serial, annotation-free OCR between the visible page and rule extraction.
+ * @param {object} sourcePage - The PDF.js page to scan.
+ * @returns {Promise<object[]>} Recognized spans.
+ */
+function scanPrintedPage(sourcePage) {
+  if (!pageScans.has(sourcePage)) {
+    const scan = scanQueue.then(() => recognizePage(sourcePage, AnnotationMode.DISABLE));
+    pageScans.set(sourcePage, scan);
+    scanQueue = scan.catch(() => pageScans.delete(sourcePage));
+  }
+  return pageScans.get(sourcePage);
+}
+
+/**
+ * Read document instructions, including pages without editable widgets.
+ * @param {AbortSignal} signal - Stop scanning when the originating review closes.
+ * @returns {Promise<object[]>} Printed text outside widget rectangles by page number.
+ */
+async function readRulePages(signal) {
+  const sourceDocument = pdf;
+  const widgetsByPage = pageFields;
+  const result = [];
+  // Read one page at a time to avoid queuing unnecessary OCR when the dialog closes.
+  for (const [index, widgets] of widgetsByPage.entries()) {
+    signal.throwIfAborted();
+    const sourcePage = await sourceDocument.getPage(index + 1);
+    const viewport = sourcePage.getViewport({ scale: 1 });
+    const boxes = new Map(widgets.map(field => [field.id, fieldBox(viewport, field.rect)]));
+    const printed = outsidePrintedSpans(widgets, boxes, textBoxes(viewport, await readPageText(sourcePage)));
+    const cachedOcr = scannedSpans.get(sourcePage) ?? [];
+    const scanned = printed.some(span => /\p{L}{2}/u.test(span.text)) ? cachedOcr
+      : outsidePrintedSpans(widgets, boxes, await scanPrintedPage(sourcePage).catch(() => []));
+    const text = mergePageText(printed, scanned).map(span => span.text).join(" ");
+    if (text.trim()) result.push({ page: index + 1, text });
+  }
+  signal.throwIfAborted();
+  return result;
 }
 
 /**

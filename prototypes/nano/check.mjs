@@ -173,9 +173,14 @@ test("Form review batches across the real local adapter without contacting Fireb
         async prompt(messages, options) {
           // Inspect the actual Prompt API request, including cross-batch context and cancellation.
           assert.equal(options.signal, controller.signal);
-          assert.deepEqual(options.responseConstraint.required, ["warnings"]);
           const prompt = messages[0].content[0].value;
-          const { targets, otherCountryAnswers } = JSON.parse(prompt.split("\n").at(-1));
+          const source = JSON.parse(prompt.split("\n").at(-1));
+          if (options.responseConstraint.required[0] === "rules") {
+            assert.deepEqual(source, { page: 1, text: "Email Address (Optional)", fields: [{ id: "email", labels: ["Email Address"] }] });
+            return JSON.stringify({ rules: [{ fieldId: "email", kind: "email", quote: source.text }] });
+          }
+          assert.deepEqual(options.responseConstraint.required, ["warnings"]);
+          const { targets, otherCountryAnswers } = source;
           assert.deepEqual(otherCountryAnswers, [{ label: "Country of destination", value: "France" }]);
           const warnings = targets.some(target => target.id === address.id) ? [{
             id: address.id, evidence: "address in the destination country", message: "Comprueba el país de la dirección.",
@@ -201,6 +206,9 @@ test("Form review batches across the real local adapter without contacting Fireb
   });
   assert.deepEqual(warnings, [{ id: address.id, message: "Comprueba el país de la dirección." }]);
   assert.deepEqual(progress, [[1, 2], [2, 2]]);
+  const rules = await library.extractPdfRules([{ page: 1, text: "Email Address (Optional)" }],
+    [{ id: "email", labels: ["Email Address"] }], { signal: controller.signal, onProgress() {} });
+  assert.deepEqual(rules, [{ fieldId: "email", kind: "email", quote: "Email Address (Optional)", page: 1 }]);
   assert.equal(fetch.mock.callCount(), 0);
 });
 
@@ -389,6 +397,15 @@ test("Cloud tasks require App Check before inference", async t => {
     assert.match(url.pathname, /:generateContent$/);
     assert.equal(new Headers(options.headers).get("X-Firebase-AppCheck"), simulatedToken);
     const body = JSON.parse(options.body);
+    if (body.generationConfig.responseJsonSchema.required[0] === "rules") {
+      const [prompt] = body.contents[0].parts;
+      const { page, text, fields } = JSON.parse(prompt.text.split("\n").at(-1));
+      assert.equal(page, 2);
+      assert.equal(text, "Email Address (Optional)");
+      assert.deepEqual(fields, [{ id: "email", labels: ["Email Address"] }]);
+      const result = JSON.stringify({ rules: [{ fieldId: "email", kind: "email", quote: text }] });
+      return Response.json({ candidates: [{ content: { role: "model", parts: [{ text: result }] } }] });
+    }
     if (body.generationConfig.responseJsonSchema.required[0] === "warnings") {
       const [prompt] = body.contents[0].parts;
       assert.equal(body.contents[0].parts.length, 1);
@@ -448,9 +465,12 @@ test("Cloud tasks require App Check before inference", async t => {
   assert.deepEqual(await library.reviewFormWithFirebase(fields, config, reviewOptions),
     [{ id: "address", message: "Comprueba el país de la dirección." }]);
   assert.deepEqual(progress, [[1, 1]]);
+  const rules = await library.extractPdfRules([{ page: 2, text: "Email Address (Optional)" }],
+    [{ id: "email", labels: ["Email Address"] }], { ...reviewOptions, config });
+  assert.deepEqual(rules, [{ fieldId: "email", kind: "email", quote: "Email Address (Optional)", page: 2 }]);
   assert.equal(exchanges, 3);
-  assert.equal(inferences, 6);
-  assert.equal(conversation.filter(event => event.phase === "completed").length, 6);
+  assert.equal(inferences, 7);
+  assert.equal(conversation.filter(event => event.phase === "completed").length, 7);
 });
 
 test("Unavailable browser models and incomplete responses are detected", async () => {
