@@ -303,9 +303,10 @@ function createPageOrder(sourcePage, viewport, editable) {
   const originalSelection = active;
   const byId = new Map();
   const targets = editable.map((field, index) => {
-    const id = "F" + (index + 1);
-    byId.set(id, field);
-    return { id, kind: editorType(field), ...normalizePageBox(fieldBox(viewport, field.rect), viewport) };
+    // Share the nearby printed labels with the model using the same evidence as the connector.
+    const target = fieldTarget(field, index + 1, viewport);
+    byId.set(target.id, field);
+    return target;
   });
 
   /** @param {string[]} order - Validated widget IDs in the reading order. */
@@ -670,10 +671,22 @@ async function paintPage() {
   ui.paper.style.width = viewport.width + "px";
   ui.paper.style.height = viewport.height + "px";
   guideBoxes = new Map(fields.map(field => [field.id, fieldBox(viewport, field.rect)]));
-  guideText = textBoxes(viewport, text);
+  refreshGuideText(base);
   ui.hotspots.replaceChildren(...fields.map(makeHotspot));
   refreshHighlight();
   revealActiveField();
+}
+
+/**
+ * Keep the connector obstacle map aligned with the same PDF text and OCR used for model guidance.
+ * @param {object} viewport - Page viewport at scale one.
+ */
+function refreshGuideText(viewport) {
+  const scale = paintedWidth / viewport.width;
+  const spans = mergePageText(pageSpans.get(page) ?? [], scannedSpans.get(page) ?? []);
+  guideText = spans.map(({ left, top, width, height }) => ({
+    left: left * scale, top: top * scale, width: width * scale, height: height * scale,
+  }));
 }
 
 /**
@@ -731,6 +744,8 @@ function applyOcrText(sourcePage, spans) {
   const printed = outsidePrintedSpans(fields, boxes, spans);
   scannedSpans.set(sourcePage, printed);
   storeCandidates(ocrCandidates, viewport, printed);
+  refreshGuideText(viewport);
+  positionGuide();
   const original = pageSpans.get(page) ?? [];
   const combined = mergePageText(original, printed);
   if (combined.length === original.length) return;
@@ -854,13 +869,20 @@ function positionGuide() {
     const origin = ui.connector.getBoundingClientRect();
     const panel = ui["assist-panel"].getBoundingClientRect();
     const board = ui.paper.getBoundingClientRect();
-    const scrollport = ui["pdf-scroll"].getBoundingClientRect();
+    const viewport = ui["pdf-scroll"];
+    const scrollport = viewport.getBoundingClientRect();
     const target = guideBoxes.get(active.id);
     const neighbors = [...guideBoxes.values()].filter(box => box !== target);
     // The guide uses right-edge coordinates, so reflect the page for the left-hand editor.
     const reflect = box => ({ ...box, left: board.width - box.left - box.width });
-    const route = target && guideRoute(reflect(target), [...neighbors, ...guideText].map(reflect), board.width, board.height);
-    if (!route || route.some(point => board.top + point.y < scrollport.top || board.top + point.y > scrollport.bottom)) {
+    const visible = {
+      left: board.right - scrollport.left - viewport.clientLeft - viewport.clientWidth,
+      right: board.right - scrollport.left - viewport.clientLeft,
+      top: scrollport.top + viewport.clientTop - board.top,
+      bottom: scrollport.top + viewport.clientTop + viewport.clientHeight - board.top,
+    };
+    const route = target && guideRoute(reflect(target), [...neighbors, ...guideText].map(reflect), board.width, board.height, visible);
+    if (!route) {
       ui.guide.removeAttribute("d");
       return;
     }
@@ -868,7 +890,7 @@ function positionGuide() {
     // Keep the smooth bend in the gutter and finish perpendicular to the field edge.
     const x1 = panel.right - origin.left;
     const y1 = panel.top + 34 - origin.top;
-    const entry = board.left - origin.left;
+    const entry = board.right - origin.left - route[0].x;
     const y2 = board.top - origin.top + route[0].y;
     const mid = (entry + x1) / 2;
     const finish = route.slice(1).map(point =>

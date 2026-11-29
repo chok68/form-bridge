@@ -162,7 +162,7 @@ async function checkW9SGuide(page) {
       const [, bend, tip] = route;
       assert.equal(tip.x, bend.x, "tip approaches vertically");
       assert.ok(tip.x > target.left && tip.x < target.left + target.width);
-      assert.ok(tip.y === target.top - 2 || tip.y === target.top + target.height + 2);
+      assert.ok(tip.y === target.top - 1 || tip.y === target.top + target.height + 1);
     }
   }
 }
@@ -1073,6 +1073,29 @@ async function check(name, count, translationFont) {
         "Date signed · Month", "Date signed · Day", "Date signed · Year",
       ]);
       assert.equal(shortFieldLabel(nextField.alternativeText), "Remarks (Continued)");
+
+      // Reproduce the last phone segment at the viewport sizes used by the viewer.
+      const content = await page.getTextContent();
+      const phone = pageWidgets.find(field => /\.LastFourNumbers\[/u.test(field.fieldName));
+      assert.ok(phone, "last four phone digits");
+      for (const scale of [1, 1.2, 1.38]) {
+        const view = page.getViewport({ scale });
+        const reflect = box => ({ ...box, left: view.width - box.left - box.width });
+        const target = reflect(fieldBox(view, phone.rect));
+        const blockers = [...pageWidgets.filter(field => field !== phone).map(field => fieldBox(view, field.rect)),
+          ...textBoxes(view, content)].map(reflect);
+        const bounds = { top: target.top - 130, bottom: target.top + target.height + 105 };
+        const route = guideRoute(target, blockers, view.width, view.height, bounds);
+        assert.ok(route?.length >= 3, "phone field has a visible detour");
+        for (const [index, point] of route.slice(1).entries()) {
+          const from = route[index];
+          assert.ok(point.x === from.x || point.y === from.y, "orthogonal segment");
+          assert.ok(point.y >= bounds.top && point.y <= bounds.bottom, "inside the visible page");
+          assert.ok(blockers.every(box => Math.max(point.x, from.x) <= box.left ||
+            Math.min(point.x, from.x) >= box.left + box.width || Math.max(point.y, from.y) <= box.top ||
+            Math.min(point.y, from.y) >= box.top + box.height), "the route leaves PDF labels unobstructed");
+        }
+      }
     }
     if (translation) {
       assert.ok(supportsTranslation(textField), "the text area is eligible without a field mapping");

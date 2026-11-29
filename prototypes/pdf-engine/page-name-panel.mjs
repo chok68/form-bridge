@@ -121,7 +121,7 @@ export function createPageNamePanel(ui, copy, applyNames, loadSdk = () => import
   async function orderPage() {
     if (orderButton.disabled) return;
     const useCloud = !ready;
-    if (useCloud && !globalThis.confirm(copy.t("Send an image of this PDF page and the field positions to Firebase for ordering? The image can include information printed on the page."))) return;
+    if (useCloud && !globalThis.confirm(copy.t("Send a page image, field positions, and nearby printed text to Firebase for ordering? The image can include information printed on the page."))) return;
     const { page, createSnapshot, createOrder } = selected;
     const { targets, apply } = createOrder();
     const isCurrent = () => selected?.page === page;

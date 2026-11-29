@@ -86,7 +86,7 @@ const spanish = {
   "Order fields with Nano": "Ordenar campos con Nano",
   "Order fields with Firebase": "Ordenar campos con Firebase",
   "Firebase can suggest a field order with your approval.": "Firebase puede sugerir un orden de campos si autorizas el envío.",
-  "Send an image of this PDF page and the field positions to Firebase for ordering? The image can include information printed on the page.": "¿Enviar a Firebase una imagen de esta página y las posiciones de los campos para ordenarlos? La imagen puede contener información impresa en la página.",
+  "Send a page image, field positions, and nearby printed text to Firebase for ordering? The image can include information printed on the page.": "¿Enviar a Firebase una imagen de la página, las posiciones de los campos y el texto impreso cercano para ordenarlos? La imagen puede contener información impresa en la página.",
   "Preparing the Firebase request…": "Preparando la solicitud a Firebase…",
   "Firebase is reading the field order…": "Firebase está leyendo el orden de los campos…",
   "Firebase finished. The suggested field order was applied.": "Firebase terminó. Se aplicó el orden sugerido de los campos.",

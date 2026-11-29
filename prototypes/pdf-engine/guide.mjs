@@ -22,42 +22,126 @@ export function textBoxes(viewport, content) {
 }
 
 /**
- * Find a clear path from the paper's right edge to the selected field.
+ * Find a short orthogonal path from the visible right edge to the selected field.
  * @param {object} target - The selected field's page-relative bounds.
  * @param {object[]} blockers - Other widget and text bounds in page coordinates.
  * @param {number} width - Page width in CSS pixels.
  * @param {number} height - Page height in CSS pixels.
+ * @param {object} [visible] - Visible page bounds in the same coordinate system.
  * @returns {{x:number, y:number}[]|undefined} Points in travel order, if unobstructed.
  */
-export function guideRoute(target, blockers, width, height) {
+export function guideRoute(target, blockers, width, height, visible = {}) {
   const right = target.left + target.width;
   const middle = target.top + target.height / 2;
-  const endX = right - Math.min(target.width / 2, 14);
-  const paths = [];
-  if (width - right >= 8) paths.push([{ x: width, y: middle }, { x: right + 2, y: middle }]);
+  const leftBound = Math.max(0, visible.left ?? 0);
+  const rightBound = Math.min(width, visible.right ?? width);
+  const topBound = Math.max(0, visible.top ?? 0);
+  const bottomBound = Math.min(height, visible.bottom ?? height);
+  if (right < leftBound || target.left > rightBound || target.top > bottomBound ||
+    target.top + target.height < topBound) return undefined;
 
-  // Try short detours below and above the field when its right edge has a neighbor.
-  for (const offset of [7, 9, 12, 16, 22]) {
-    for (const direction of [1, -1]) {
-      const edge = target.top + (direction > 0 ? target.height : 0);
-      const y = edge + offset * direction;
-      if (y < 2 || y > height - 2) continue;
-      paths.push([{ x: width, y }, { x: endX, y }, { x: endX, y: edge + 2 * direction }]);
-    }
+  // Reserve space for the stroke beside printed text and other fields.
+  const direct = [{ x: rightBound, y: middle }, { x: right + 2, y: middle }];
+  if (right + 8 <= rightBound && middle >= topBound && middle <= bottomBound &&
+    blockers.every(box => middle + 1 <= box.top || middle - 1 >= box.top + box.height ||
+      direct[1].x - 1 >= box.left + box.width || rightBound + 1 <= box.left)) return direct;
+
+  const bounds = { leftBound, rightBound, topBound, bottomBound };
+  return searchGuideRoute(target, blockers, bounds, 2) ?? searchGuideRoute(target, blockers, bounds, 1);
+}
+
+/**
+ * Search the visible page on a regular grid, with a finer pass for narrow gaps.
+ * @param {object} target - Selected field bounds.
+ * @param {object[]} blockers - Other fields and text rectangles.
+ * @param {object} bounds - Visible page limits.
+ * @param {number} step - Distance between adjacent grid points.
+ */
+function searchGuideRoute(target, blockers, { leftBound, rightBound, topBound, bottomBound }, step) {
+  const right = target.left + target.width;
+  const bottom = target.top + target.height;
+  const cols = Math.floor((rightBound - leftBound) / step) + 1;
+  const rows = Math.floor((bottomBound - topBound) / step) + 1;
+  if (cols < 2 || rows < 2) return undefined;
+  const xAt = col => rightBound - col * step;
+  const yAt = row => topBound + row * step;
+  const cells = new Int32Array(cols * rows);
+  const queue = new Int32Array(cells.length);
+
+  // Rasterize obstacle bounds with enough clearance between grid points.
+  for (const box of [...blockers, target]) {
+    const padding = box === target ? 0 : 1.25;
+    const firstCol = Math.max(0, Math.ceil((rightBound - box.left - box.width - padding) / step));
+    const lastCol = Math.min(cols - 1, Math.floor((rightBound - box.left + padding) / step));
+    const firstRow = Math.max(0, Math.ceil((box.top - padding - topBound) / step));
+    const lastRow = Math.min(rows - 1, Math.floor((box.top + box.height + padding - topBound) / step));
+    if (firstCol > lastCol || firstRow > lastRow) continue;
+    for (let row = firstRow; row <= lastRow; row++) cells.fill(-1, row * cols + firstCol, row * cols + lastCol + 1);
   }
 
-  return paths.find(points => points.slice(1).every((point, index) => {
-    // Allow room for the two-pixel stroke beside text and widget borders.
-    const previous = points[index];
-    const left = Math.min(previous.x, point.x) - 1;
-    const right = Math.max(previous.x, point.x) + 1;
-    const top = Math.min(previous.y, point.y) - 1;
-    const bottom = Math.max(previous.y, point.y) + 1;
-    return blockers.every(box =>
-      right <= box.left || left >= box.left + box.width ||
-      bottom <= box.top || top >= box.top + box.height
-    );
-  }));
+  let count = 0;
+  for (let row = 0; row < rows; row++) {
+    const index = row * cols;
+    if (cells[index]) continue;
+    cells[index] = -2;
+    queue[count++] = index;
+  }
+
+  // Search from every clear entry. Each step has the same cost, so the first reached edge is shortest on this grid.
+  for (let head = 0; head < count; head++) {
+    const index = queue[head];
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const x = xAt(col);
+    const y = yAt(row);
+    const withinRow = y >= target.top + Math.min(3, target.height / 3) && y <= bottom - Math.min(3, target.height / 3);
+    const withinCol = x >= target.left + Math.min(3, target.width / 3) && x <= right - Math.min(3, target.width / 3);
+    const tip = withinRow && x >= right + 2 && x < right + 2 + step ? { x: right + 1, y }
+      : withinRow && x <= target.left - 2 && x > target.left - 2 - step ? { x: target.left - 1, y }
+      : withinCol && y >= bottom + 2 && y < bottom + 2 + step ? { x, y: bottom + 1 }
+      : withinCol && y <= target.top - 2 && y > target.top - 2 - step ? { x, y: target.top - 1 } : undefined;
+    if (tip && blockers.every(box => {
+      return Math.max(x, tip.x) + 1 <= box.left || Math.min(x, tip.x) - 1 >= box.left + box.width ||
+        Math.max(y, tip.y) + 1 <= box.top || Math.min(y, tip.y) - 1 >= box.top + box.height;
+    })) {
+      return [...traceGuide(cells, index, cols, xAt, yAt), tip];
+    }
+    if (col + 1 < cols) visit(index + 1, index);
+    if (row > 0) visit(index - cols, index);
+    if (row + 1 < rows) visit(index + cols, index);
+    if (col > 0) visit(index - 1, index);
+  }
+
+  /** @param {number} next - Neighbor index. @param {number} from - Its predecessor. */
+  function visit(next, from) {
+    if (cells[next]) return;
+    cells[next] = from + 1;
+    queue[count++] = next;
+  }
+}
+
+/**
+ * Trace the chosen route and retain only its entry, turns, and endpoint.
+ * @param {Int32Array} cells - Predecessors indexed by grid position.
+ * @param {number} index - Index of the field approach.
+ * @param {number} cols - Grid width in cells.
+ * @param {function(number):number} xAt - Map a column to page coordinates.
+ * @param {function(number):number} yAt - Map a row to page coordinates.
+ */
+function traceGuide(cells, index, cols, xAt, yAt) {
+  const points = [];
+  let direction;
+  // Walking backward lets consecutive segments in one direction collapse to a single line.
+  while (true) {
+    const previous = cells[index] - 1;
+    const nextDirection = previous - index;
+    if (nextDirection !== direction || previous < 0) {
+      points.push({ x: xAt(index % cols), y: yAt(Math.floor(index / cols)) });
+    }
+    if (previous < 0) return points.reverse();
+    direction = nextDirection;
+    index = previous;
+  }
 }
 
 /**
