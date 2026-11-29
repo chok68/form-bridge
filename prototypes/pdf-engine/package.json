@@ -1,6 +1,6 @@
 {
   "name": "form-bridge-pdf-engine",
-  "version": "0.5.29",
+  "version": "0.5.30",
   "private": true,
   "type": "module",
   "scripts": {

@@ -272,7 +272,11 @@ async function checkFormValidationControls() {
   const selected = [];
   let pendingSignal;
   let availability = "available";
+  let cloudConfigured = true;
+  let cloudCalls = 0;
+  const cloudConfig = {};
   const previousDocument = globalThis.document;
+  const previousConfirm = globalThis.confirm;
 
   /** Supply the event and child operations used by an alert's button. */
   function element() {
@@ -288,6 +292,14 @@ async function checkFormValidationControls() {
   try {
     const review = createFormValidation(ui, entry => selected.push(entry), createCopy("es"), async () => new Map(), async () => ({
       deviceAvailability: async () => availability,
+      hasCloudConfig: config => cloudConfigured && config === cloudConfig,
+      async reviewFormWithFirebase(fields, config, { language }) {
+        ++cloudCalls;
+        assert.equal(config, cloudConfig);
+        assert.equal(language, "es");
+        assert.deepEqual(fields.map(field => field.id), [address.field.id]);
+        return [];
+      },
       reviewFormOnDevice(fields, { signal, language, onProgress }) {
         // Scope the on-device request to applied, non-password text and check the user-facing locale.
         assert.deepEqual(fields.map(field => field.id), [address.field.id]);
@@ -296,12 +308,13 @@ async function checkFormValidationControls() {
         onProgress(1, 1);
         return complete.promise;
       },
-    }));
+    }), async () => cloudConfig);
     review.allowDownload(true);
     const opening = review.open([address, password, date]);
     assert.equal(ui["review-download"].disabled, true);
     await opening;
     assert.equal(ui["review-download"].disabled, false);
+    assert.equal(ui["review-nano"].textContent, "Revisar respuestas con Nano en este dispositivo");
     const dateWarning = ui["validation-warnings"].children[0].children[0];
     assert.match(dateWarning.children[1].textContent, /DD\/MM\/AAAA/u);
     dateWarning.dispatchEvent(new Event("click"));
@@ -324,14 +337,32 @@ async function checkFormValidationControls() {
     addressWarning.dispatchEvent(new Event("click"));
     assert.deepEqual(selected, [date, address]);
 
+    // Firefox-style availability selects Firebase and requires a fresh confirmation before sending.
     availability = "unavailable";
+    await review.open([address, password, date]);
+    assert.equal(ui["review-nano"].textContent, "Revisar respuestas con Firebase");
+    assert.equal(cloudCalls, 0);
+    globalThis.confirm = prompt => {
+      assert.match(prompt, /Firebase.*información personal/u);
+      return false;
+    };
+    ui["review-nano"].dispatchEvent(new Event("click"));
+    assert.equal(cloudCalls, 0);
+    globalThis.confirm = () => true;
     ui["review-nano"].dispatchEvent(new Event("click"));
     await setImmediate();
-    assert.match(ui["validation-nano-status"].textContent, /Nano no está disponible/u);
+    assert.equal(cloudCalls, 1);
+    assert.match(ui["validation-nano-status"].textContent, /Firebase no detectó/u);
+    cloudConfigured = false;
+    await review.open([address, password, date]);
+    assert.match(ui["validation-nano-status"].textContent, /La revisión con IA no está disponible/u);
+    assert.equal(ui["review-nano"].disabled, true);
     assert.equal(ui["review-download"].disabled, false);
     assert.equal(ui["validation-warnings"].children.length, 1);
     review.close();
   } finally {
+    if (previousConfirm) globalThis.confirm = previousConfirm;
+    else delete globalThis.confirm;
     if (previousDocument) globalThis.document = previousDocument;
     else delete globalThis.document;
   }

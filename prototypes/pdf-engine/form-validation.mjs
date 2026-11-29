@@ -1,3 +1,5 @@
+import { loadCloudConfig } from "./declaration-panel.mjs";
+
 const dateFormat = /\b(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})([./-])(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\1(?:D{1,2}|M{1,2}|Y{2,4}|A{2,4})\b/giu;
 const datePart = /^(.*?[.!?])\s*Enter\s+(\d)\s+digits?\s+(?:(?:for|of)\s+)?(?:the\s+)?(month|day|year)\b/iu;
 
@@ -120,15 +122,17 @@ export function validateForm(entries, sources) {
 }
 
 /**
- * Display PDF rule findings and run the optional local semantic review for one dialog opening.
+ * Display PDF rule findings and offer optional AI review for one dialog opening.
  * @param {Record<string,HTMLElement>} ui - Review dialog controls.
  * @param {function(object):void} select - Open the widget associated with a warning.
  * @param {object} copy - Viewer locale and message helpers.
  * @param {function():Promise<Map<object,string[]>>} readSources - Load the current PDF's printed evidence.
- * @param {function():Promise<object>} loadSdk - Load the browser's local inference module.
+ * @param {function():Promise<object>} loadSdk - Load the browser inference module.
+ * @param {function():Promise<object>} loadConfig - Load the viewer's public cloud settings.
  * @returns {object} Review lifecycle and export-control methods.
  */
-export function createFormValidation(ui, select, copy, readSources, loadSdk = () => import("../nano-assistance.mjs")) {
+export function createFormValidation(ui, select, copy, readSources,
+  loadSdk = () => import("../nano-assistance.mjs"), loadConfig = loadCloudConfig) {
   const { t, message } = copy;
   const button = ui["review-nano"];
   const pdfStatus = ui["validation-status"];
@@ -138,10 +142,12 @@ export function createFormValidation(ui, select, copy, readSources, loadSdk = ()
   let review;
   let canDownload = false;
 
-  /** Keep export available after the PDF's rules finish, even when there are warnings. */
+  /** Keep export independent of AI availability and label the action with its actual provider. */
   function renderControls() {
     ui["review-download"].disabled = !canDownload || review?.preparing === true;
-    button.disabled = !review?.targets.length || review.running;
+    message(button, review?.provider === "Nano" ? "Review answers with Nano on this device"
+      : review?.provider === "Firebase" ? "Review answers with Firebase" : "Review answers with AI");
+    button.disabled = !review?.provider || review.running;
   }
 
   /**
@@ -207,43 +213,66 @@ export function createFormValidation(ui, select, copy, readSources, loadSdk = ()
       current.targets.push({ id: field.id, value: saved.trim().slice(0, 600), sources: evidence });
     }
     current.preparing = false;
-    if (!current.targets.length) message(nanoStatus, "Apply a text answer with a readable label to review it with Nano.");
+    message(nanoStatus, current.targets.length ? "Checking AI review availability…"
+      : "Apply a text answer in a field with a readable label to review it with AI.");
+    renderControls();
+    if (current.targets.length) await detectProvider(current);
+  }
+
+  /**
+   * Prefer on-device review and read cloud settings only if the local model is unavailable.
+   * @param {object} current - The dialog snapshot being prepared.
+   */
+  async function detectProvider(current) {
+    try {
+      const sdk = await loadSdk();
+      const availability = await sdk.deviceAvailability().catch(() => "unavailable");
+      if (review !== current) return;
+      if (["available", "downloadable", "downloading"].includes(availability)) {
+        current.provider = "Nano";
+      } else {
+        current.config = await loadConfig().catch(() => ({}));
+        if (review !== current) return;
+        if (sdk.hasCloudConfig(current.config)) current.provider = "Firebase";
+      }
+      current.sdk = sdk;
+    } catch {
+      // SDK or configuration errors leave the PDF checks and download available.
+    }
+    if (review !== current) return;
+    message(nanoStatus, current.provider ? "" : "AI review is unavailable. The PDF rules are still checked.");
     renderControls();
   }
 
-  /** Run Nano on demand and keep a second download click independent of advisory results. */
-  async function runNano() {
+  /** Review the current snapshot only after the user chooses the available provider. */
+  async function runReview() {
     const current = review;
-    if (!current?.targets.length || current.running) return;
+    if (!current?.provider || current.running) return;
+    const { provider, sdk, config, targets, controller } = current;
+    const cloud = provider === "Firebase";
+    if (cloud && !globalThis.confirm(t("Send the applied text answers and their PDF labels or instructions to Firebase for cloud review? They may contain personal information."))) return;
     current.running = true;
     nanoWarnings.replaceChildren();
-    message(nanoStatus, "Preparing Nano on this device…");
+    message(nanoStatus, cloud ? "Preparing the Firebase request…" : "Preparing Nano on this device…");
     renderControls();
     try {
-      // Resolve readiness before generation and keep an interrupted review out of the current dialog.
-      const sdk = await loadSdk();
-      const availability = await sdk.deviceAvailability();
-      if (review !== current) return;
-      if (!["available", "downloadable", "downloading"].includes(availability)) {
-        message(nanoStatus, "Nano is unavailable on this device. The PDF rules are still checked.");
-        return;
-      }
-      const findings = await sdk.reviewFormOnDevice(current.targets, {
+      const options = {
         language: copy.language,
-        signal: current.controller.signal,
+        signal: controller.signal,
         onProgress: (batch, total) => {
-          if (review === current) message(nanoStatus, "Nano is reviewing answers on this device ({0}/{1})…", batch, total);
+          if (review === current) message(nanoStatus, "{0} is reviewing answers ({1}/{2})…", provider, batch, total);
         },
-      });
+      };
+      const findings = await (cloud ? sdk.reviewFormWithFirebase(targets, config, options) : sdk.reviewFormOnDevice(targets, options));
       if (review !== current) return;
       const items = findings.flatMap(({ id, message: warning }) => {
         const entry = current.entries.get(id);
         return entry ? [warningItem(entry, warning)] : [];
       });
       nanoWarnings.replaceChildren(...items);
-      message(nanoStatus, items.length ? "Nano suggests checking these answers." : "Nano found no additional issues in the answers it reviewed.");
+      message(nanoStatus, items.length ? "{0} suggests checking these answers." : "{0} found no additional issues in the answers it reviewed.", provider);
     } catch {
-      if (review === current) message(nanoStatus, "Nano could not complete the review. The PDF rules are still checked.");
+      if (review === current) message(nanoStatus, "{0} could not complete the review. The PDF rules are still checked.", provider);
     } finally {
       current.running = false;
       if (review === current) renderControls();
@@ -259,6 +288,6 @@ export function createFormValidation(ui, select, copy, readSources, loadSdk = ()
     renderControls();
   }
 
-  button.addEventListener("click", runNano);
+  button.addEventListener("click", runReview);
   return { open, close, allowDownload };
 }

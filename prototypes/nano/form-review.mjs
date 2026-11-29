@@ -34,11 +34,11 @@ export function formReviewBatches(fields) {
 }
 
 /**
- * Ask Nano for conservative findings grounded in the original document.
+ * Ask the model for conservative findings grounded in the original document.
  * @param {object[]} batch - Fields that may receive a warning in this request.
  * @param {object[]} context - Other applied country fields for cross-field comparison.
  * @param {"es"|"en"} language - Language for warning messages.
- * @returns {string} Instructions and bounded form data for on-device inference.
+ * @returns {string} Instructions and bounded form data for inference.
  */
 export function buildFormReviewPrompt(batch, context, language) {
   return [
@@ -54,13 +54,13 @@ export function buildFormReviewPrompt(batch, context, language) {
 
 /**
  * Accept one grounded result per field. Generated messages are rendered as plain text.
- * @param {string} raw - Nano's JSON response.
+ * @param {string} raw - The model's JSON response.
  * @param {object[]} batch - The exact prompt targets and their source excerpts.
  * @returns {{id:string,message:string}[]} Advisory results with verified source quotes.
  */
 export function parseFormReview(raw, batch) {
   const { warnings } = JSON.parse(raw);
-  if (!Array.isArray(warnings)) throw new Error("Nano did not return form review warnings.");
+  if (!Array.isArray(warnings)) throw new Error("The model did not return form review warnings.");
   const sources = new Map(batch.map(field => [field.id, field.sources]));
   const findings = new Map();
   for (const warning of warnings) {

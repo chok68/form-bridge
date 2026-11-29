@@ -144,7 +144,7 @@ export function createFormNavigation(ui, select, copy = createCopy(), readValida
     return true;
   }
 
-  /** Close the review immediately and cancel any in-flight local inference. */
+  /** Close the review and cancel work on its snapshot. */
   function closeReview() {
     validation.close();
     dialog.close();

@@ -338,7 +338,7 @@ test("The focused field is identified and explained before the next page batch",
   assert.deepEqual(order, ["first batch", "F17", "second batch"]);
 });
 
-test("Cloud translations and explanations require App Check before inference", async t => {
+test("Cloud tasks require App Check before inference", async t => {
   const config = {
     firebase: { apiKey: "test-public-key", appId: "1:123:web:abcdef", projectId: "form-bridge-test" },
     enableAppCheckDebug: true,
@@ -385,6 +385,18 @@ test("Cloud translations and explanations require App Check before inference", a
     assert.match(url.pathname, /:generateContent$/);
     assert.equal(new Headers(options.headers).get("X-Firebase-AppCheck"), simulatedToken);
     const body = JSON.parse(options.body);
+    if (body.generationConfig.responseJsonSchema.required[0] === "warnings") {
+      const [prompt] = body.contents[0].parts;
+      assert.equal(body.contents[0].parts.length, 1);
+      const { targets } = JSON.parse(prompt.text.split("\n").at(-1));
+      const [field] = targets;
+      assert.equal(field.value, "Sample Street, Spain");
+      const warnings = [
+        { id: field.id, evidence: "address in the destination country", message: "Comprueba el país de la dirección." },
+        { id: "other", evidence: "address in the destination country", message: "Ignore this warning." },
+      ];
+      return Response.json({ candidates: [{ content: { role: "model", parts: [{ text: JSON.stringify({ warnings }) }] } }] });
+    }
     if (body.generationConfig.responseJsonSchema.required[0] === "order") {
       assert.equal(body.contents[0].parts[1].inlineData.mimeType, "image/png");
       return Response.json({ candidates: [{ content: { role: "model", parts: [{ text: '{"order":["F2","F1"]}' }] } }] });
@@ -407,6 +419,11 @@ test("Cloud translations and explanations require App Check before inference", a
 
   // A rejected exchange must stop inference. A valid cached token must cover retries.
   const events = { onInference() {} };
+  const fields = [{ id: "address", value: "Sample Street, Spain", sources: ["Enter your address in the destination country."] }];
+  const signal = new AbortController().signal;
+  const progress = [];
+  const reviewOptions = { language: "es", signal, onProgress: (...batch) => progress.push(batch) };
+  await assert.rejects(library.reviewFormWithFirebase(fields, config, reviewOptions), /App Check could not verify/);
   await assert.rejects(library.translateWithFirebase(sampleTextEs, config, events), /App Check could not verify/);
   assert.equal(inferences, 0);
   assert.equal(conversation.length, 0);
@@ -424,9 +441,12 @@ test("Cloud translations and explanations require App Check before inference", a
   const targets = [{ id: "F1" }, { id: "F2" }];
   assert.deepEqual(await library.orderPageFieldsWithFirebase(targets, async fields => ({ data: "AA==", targets: fields }),
     config, { ...events, isCurrent: () => true }), ["F2", "F1"]);
-  assert.equal(exchanges, 2);
-  assert.equal(inferences, 5);
-  assert.equal(conversation.filter(event => event.phase === "completed").length, 5);
+  assert.deepEqual(await library.reviewFormWithFirebase(fields, config, reviewOptions),
+    [{ id: "address", message: "Comprueba el país de la dirección." }]);
+  assert.deepEqual(progress, [[1, 1]]);
+  assert.equal(exchanges, 3);
+  assert.equal(inferences, 6);
+  assert.equal(conversation.filter(event => event.phase === "completed").length, 6);
 });
 
 test("Unavailable browser models and incomplete responses are detected", async () => {

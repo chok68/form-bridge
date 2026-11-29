@@ -115,7 +115,7 @@ export function createAssistanceModel({ cloudFallback, config }) {
  * @returns {object} Firebase app and its App Check instance.
  */
 function cloudClient(config) {
-  if (!hasCloudConfig(config)) throw new Error("Firebase and App Check settings are required for cloud translation.");
+  if (!hasCloudConfig(config)) throw new Error("Firebase and App Check settings are required for cloud inference.");
   const app = initializeApp(config.firebase, "form-bridge-cloud");
 
   // Enable debug mode on loopback and reuse the token cache on subsequent calls.
@@ -396,24 +396,55 @@ export async function reviewDraftOnDevice(draft, events) {
  * @returns {Promise<{id:string,message:string}[]>} Grounded advisory findings.
  */
 export async function reviewFormOnDevice(fields, { language, signal, onProgress }) {
+  const model = createLocalModel(formReviewSchema, { ...languageOptions, signal });
+  const operation = {};
+  await model.initializeDeviceModel();
+  return reviewFormBatches(fields, { language, signal }, async (prompt, batch, total) => {
+    onProgress(batch, total);
+    const { response } = await generateWithActivity(model, prompt, undefined, undefined, operation);
+    return response.text();
+  });
+}
+
+/**
+ * Review only answers explicitly approved for Firebase, using the App Check cloud path.
+ * @param {object[]} fields - Approved answers and their PDF evidence.
+ * @param {object} config - Public Firebase and App Check settings.
+ * @param {{language:"es"|"en",signal:AbortSignal,onProgress:function(number,number):void}} options - Locale, cancellation, and batch progress.
+ * @returns {Promise<{id:string,message:string}[]>} Grounded advisory findings.
+ */
+export function reviewFormWithFirebase(fields, config, { language, signal, onProgress }) {
+  const operation = {};
+  return reviewFormBatches(fields, { language, signal }, async (prompt, batch, total) => {
+    const result = await requestInCloud(prompt, formReviewSchema, config, {
+      operation, onInference: () => onProgress(batch, total),
+    }, () => !signal.aborted);
+    return result?.text;
+  });
+}
+
+/**
+ * Review bounded batches and validate the returned findings for either provider.
+ * @param {object[]} fields - Applied answers and evidence indexed by widget ID.
+ * @param {{language:"es"|"en",signal:AbortSignal}} options - Locale and cancellation.
+ * @param {function(string,number,number):Promise<string>} read - Request model text for the current batch.
+ * @returns {Promise<{id:string,message:string}[]>} Grounded advisory findings.
+ */
+async function reviewFormBatches(fields, { language, signal }, read) {
   const batches = formReviewBatches(fields);
   // Include explicitly labelled country responses when their addresses are in another batch.
   const countries = fields.flatMap(({ sources, value }) => {
     const label = sources.find(source => /^(?:\d+[.)]\s*)?(?:country|destination country|pa[ií]s)\b/iu.test(source));
     return label && /^\p{L}[\p{L} .’'-]{1,49}$/u.test(value) ? [{ label, value }] : [];
   }).slice(0, 6);
-  const model = createLocalModel(formReviewSchema, { ...languageOptions, signal });
   const findings = [];
-  const operation = {};
-  await model.initializeDeviceModel();
 
-  // A fresh Firebase session per batch keeps the context within Nano's limits.
+  // Check cancellation before submitting each batch and before processing the response.
   for (const [index, batch] of batches.entries()) {
     signal.throwIfAborted();
-    onProgress(index + 1, batches.length);
-    const { response } = await generateWithActivity(model, buildFormReviewPrompt(batch, countries, language),
-      undefined, undefined, operation);
-    findings.push(...parseFormReview(response.text(), batch));
+    const text = await read(buildFormReviewPrompt(batch, countries, language), index + 1, batches.length);
+    signal.throwIfAborted();
+    findings.push(...parseFormReview(text, batch));
   }
   return findings;
 }
@@ -549,7 +580,7 @@ async function generateWithActivity(model, prompt, action, onActivity, operation
  * Initialize the model from a user gesture and request a result.
  * @param {import("firebase/ai").GenerativeModel} model - A configured Firebase model.
  * @param {string} prompt - Instructions and task input.
- * @param {{waitForDevice:boolean, onProgress:function(number):void, onInference:function():void}} events - Timing mode and stage callbacks.
+ * @param {object} events - Timing mode, stage callbacks, and optional conversation identity.
  * @param {string|undefined} action - The Nano operation to report.
  * @returns {Promise<object>} Raw model text, execution source, and elapsed milliseconds.
  */
@@ -562,7 +593,7 @@ async function request(model, prompt, events, action) {
   const timingLabel = action === "translate" && events.waitForDevice ? "Form Bridge Nano translation" : undefined;
   if (timingLabel) performance.measure(`${timingLabel}: model ready`, { start, end: inferenceStart });
   events.onInference();
-  const { response } = await generateWithActivity(model, prompt, action, events.onNanoActivity, undefined, timingLabel);
+  const { response } = await generateWithActivity(model, prompt, action, events.onNanoActivity, events.operation, timingLabel);
   const inferenceMs = performance.now() - inferenceStart;
 
   // Read the SDK's actual inference source instead of inferring it from the requested mode.
